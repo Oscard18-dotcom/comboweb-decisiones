@@ -1,7 +1,8 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, inject, onMounted, ref, watch } from 'vue';
 import { api, n2 } from '../api.js';
 
+const periodo = inject('periodo');
 const casos = ref([]); const criterios = ref([]); const casoId = ref('');
 const caso = computed(() => casos.value.find((c) => c.id === casoId.value) ?? null);
 const pagos = ref([]); const prob = ref([]); const alfa = ref(0.6);
@@ -10,11 +11,20 @@ const elegida = ref(''); const base = ref('consenso'); const notas = ref('');
 const errorRegistro = ref(''); const registrada = ref('');
 let tocada = false; let temporizador; let secuencia = 0;
 
-onMounted(async () => {
-  try { const r = await api.casos(); casos.value = r.casos; criterios.value = r.criterios; abrir(r.casos[0].id); }
-  catch (e) { error.value = e.message; }
-  cargando.value = false;
-});
+async function cargarCasos() {
+  const mi = ++cargaSeq; cargando.value = true;
+  try {
+    const r = await api.casos(periodo.value);
+    if (mi !== cargaSeq) return;
+    casos.value = r.casos; criterios.value = r.criterios; datosPeriodo.value = r.periodo;
+    abrir(r.casos.some((c) => c.id === casoId.value) ? casoId.value : r.casos[0].id);
+  } catch (e) { if (mi === cargaSeq) error.value = e.message; }
+  if (mi === cargaSeq) cargando.value = false;
+}
+let cargaSeq = 0;
+const datosPeriodo = ref(null);
+onMounted(cargarCasos);
+watch(periodo, cargarCasos);   // al cambiar el periodo, las matrices se recalculan con las ventas de ese periodo
 
 function abrir(id) { casoId.value = id; registrada.value = ''; tocada = false; error.value = ''; restablecer(); }
 function restablecer() {
@@ -43,7 +53,7 @@ async function calcular() {
 async function registrar() {
   ocupado.value = true; errorRegistro.value = ''; registrada.value = '';
   try {
-    const r = await api.registrar({ caso_id: casoId.value, alternativa: elegida.value, base: base.value, notas: notas.value, matriz: matriz() });
+    const r = await api.registrar({ caso_id: casoId.value, periodo: periodo.value, alternativa: elegida.value, base: base.value, notas: notas.value, matriz: matriz() });
     registrada.value = `Decisión registrada: ${r.decision.titulo} → ${r.decision.alternativa}. La encuentras en “Decisiones registradas”, en el Dashboard y en Reportes.`;
     notas.value = '';
   } catch (e) { errorRegistro.value = e.message; }
@@ -62,6 +72,7 @@ const txtEmpate = (e, r) => r.empates.map((k) => e.alternativas[k]).join(', ');
       <button v-for="k in casos" :key="k.id" type="button" role="tab" :class="{ on: k.id === casoId }" :aria-selected="k.id === casoId" :data-caso="k.id" @click="abrir(k.id)">{{ k.titulo }}</button>
     </div>
 
+    <p v-if="caso.origen" class="mu" data-origen="1"><b>{{ caso.calculado ? 'Calculado con tus ventas del periodo.' : 'Datos de ejemplo.' }}</b> {{ caso.calculado ? caso.origen : (caso.nota_datos || caso.origen) }}</p>
     <p v-if="error" class="err" role="alert">{{ error }}</p>
     <p v-if="ev && ev.advertencia" class="aviso" role="status">Nota: {{ ev.advertencia }}</p>
 

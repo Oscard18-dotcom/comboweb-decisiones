@@ -1,3 +1,4 @@
+// Pantallas del personal (Sprint 4): inventario (almacén y administración) y recetas con costeo (administración)
 const Personal = (() => {
   let X = null;
   const num = (n) => Number(n).toLocaleString('es-MX', { maximumFractionDigits: 4 });
@@ -6,23 +7,58 @@ const Personal = (() => {
   const e = (...a) => X.el(...a);
   const campo = (rotulo, input) => e('label', {}, rotulo, input);
   const chipC = (txt, color) => e('span', { class: 'chip', style: 'background:' + color }, txt);
+  // Maneja el envío de un formulario: muestra el error en su cuadro y evita doble clic
   const enviar = (boton, caja, fn) => async (ev) => {
     ev.preventDefault(); caja.replaceChildren(); boton.disabled = true;
     try { await fn(); } catch (er) { caja.replaceChildren(e('div', {}, er.message)); }
     boton.disabled = false;
   };
 
+  // Módulos registrables: cada archivo (inventario, recetas, cocina.js, reportes.js) agrega sus pestañas
   const modulos = [];
   const registrar = (k, nombre, roles, orden, fn) => modulos.push({ k, nombre, roles, orden, fn });
   let timers = [];
   const limpiar = () => { timers.forEach(clearInterval); timers = []; };
   const cada = (ms, fn) => { timers.push(setInterval(fn, ms)); };
 
+  /* Selector de periodo COMÚN a Dashboard y Reportes: Día, Semana, Mes, Año, Últimos 30 días, Histórico y "Elegir fechas".
+     El calendario (Desde/Hasta) solo aparece cuando se elige "Elegir fechas". alCambiar() se llama al elegir otra opción
+     o al pulsar Aplicar. consulta() devuelve "periodo=...[&desde=..&hasta=..]" listo para la URL. */
+  const NOM_PERIODO = { hoy: 'Día (hoy)', semana: 'Semana', mes: 'Mes', anio: 'Año', ultimos30: 'Últimos 30 días', total: 'Histórico total', rango: 'Elegir fechas…' };
+  function menuPeriodo(opc, alCambiar) {
+    opc = opc || {};
+    const pad = (n) => String(n).padStart(2, '0'), iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const hoy = () => iso(new Date()), menos = (f, n) => { const d = new Date(f + 'T12:00:00'); d.setDate(d.getDate() + n); return iso(d); };
+    let periodo = opc.inicial || 'hoy', desde = '', hasta = '';
+    const aviso = e('p', { class: 'err', role: 'alert' });
+    const inDesde = e('input', { type: 'date', 'aria-label': 'Fecha inicial', 'data-desde': '1' });
+    const inHasta = e('input', { type: 'date', 'aria-label': 'Fecha final', 'data-hasta': '1' });
+    const aplicar = e('button', { type: 'button', class: 'mini', 'data-aplicar': '1', onclick: () => {
+      if (!inDesde.value || !inHasta.value) { aviso.textContent = 'Elige la fecha inicial y la final.'; return; }
+      if (inDesde.value > inHasta.value) { aviso.textContent = 'La fecha inicial debe ser anterior o igual a la final.'; return; }
+      desde = inDesde.value; hasta = inHasta.value; aviso.textContent = ''; alCambiar();
+    } }, 'Aplicar');
+    const fechas = e('div', { class: 'row filtros', 'data-fechas': '1', style: 'align-items:end' }, e('label', {}, 'Desde', inDesde), e('label', {}, 'Hasta', inHasta), aplicar);
+    fechas.hidden = periodo !== 'rango';
+    const menu = e('select', { 'aria-label': opc.etiqueta || 'Periodo', 'data-periodo': '1', onchange: (ev) => {
+      periodo = ev.target.value; fechas.hidden = periodo !== 'rango'; aviso.textContent = '';
+      if (periodo === 'rango') {
+        if (!hasta) { hasta = hoy(); desde = menos(hasta, -6); }
+        inDesde.value = desde; inHasta.value = hasta; inDesde.max = inHasta.max = hoy();
+        return; // con fechas se espera a "Aplicar"
+      }
+      alCambiar();
+    } }, ...(opc.opciones || ['hoy', 'semana', 'mes', 'anio', 'ultimos30', 'total', 'rango']).map((k) => e('option', { value: k }, NOM_PERIODO[k])));
+    menu.value = periodo;
+    const el = e('div', {}, e('div', { class: 'row filtros', style: 'align-items:end' }, e('label', {}, opc.etiqueta || 'Periodo', menu)), fechas, aviso);
+    return { el, consulta: () => 'periodo=' + periodo + (periodo === 'rango' ? `&desde=${desde}&hasta=${hasta}` : ''), valor: () => periodo, listo: () => periodo !== 'rango' || (desde && hasta) };
+  }
+
   function iniciar(ctx) {
     X = ctx; limpiar();
     const rol = ctx.usuario.rol, r = document.querySelector('#staff');
     r.replaceChildren(); r.hidden = false;
-    const H = { api: ctx.api, e, num, costo, fecha, campo, chipC, enviar, cada, usuario: ctx.usuario, money: ctx.money, descargar: ctx.descargar };
+    const H = { api: ctx.api, e, num, costo, fecha, campo, chipC, enviar, cada, usuario: ctx.usuario, money: ctx.money, descargar: ctx.descargar, menuPeriodo };
     const tabs = modulos.filter((m) => m.roles.includes(rol)).sort((a, b) => a.orden - b.orden);
     if (!tabs.length) { r.append(e('div', { class: 'card narrow' }, e('p', {}, 'Tu rol no tiene pantallas disponibles.'))); return; }
     const nav = e('div', { class: 'seg noprint' }), cont = e('div');
@@ -32,6 +68,7 @@ const Personal = (() => {
   }
   function detener() { limpiar(); const r = document.querySelector('#staff'); if (r) { r.replaceChildren(); r.hidden = true; } }
 
+  /* ================= INVENTARIO ================= */
   async function inventario(cont) {
     let lista = [], filtro = '', soloReorden = false, archivados = false;
     const banner = e('div', { role: 'status' }), tabla = e('div', { class: 'card tw' }), panel = e('div');
@@ -114,6 +151,7 @@ const Personal = (() => {
     await cargar();
   }
 
+  /* ================= RECETAS Y COSTEO (administración) ================= */
   async function recetas(cont) {
     let productos = [], recs = new Map(), insumos = [], sel = null;
     const izq = e('div', { class: 'card' }), der = e('div');
@@ -148,6 +186,7 @@ const Personal = (() => {
         await X.api('/admin/productos/' + p.id, { method: 'PUT', body: { nombre: n.value, descripcion: d.value, precio: pr.value } }); await cargar(p.id);
       }) }, campo('Nombre', n), campo('Descripción', d), campo('Precio de venta (MXN)', pr), errP, e('div', { class: 'row' }, bp, tog));
 
+      // Editor de la receta (estado local; se guarda con el botón)
       let ing = rec ? rec.ingredientes.map((i) => ({ insumo_id: i.insumo_id, cantidad: String(i.cantidad) })) : [];
       const rinde = e('input', { type: 'number', min: '1', max: '1000', step: '1', value: String(rec ? rec.rinde : 1), 'aria-label': 'Rinde', oninput: totales });
       const filas = e('div'), tot = e('div', { class: 'tot-box', 'aria-live': 'polite' });

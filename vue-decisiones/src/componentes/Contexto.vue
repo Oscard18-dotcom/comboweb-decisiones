@@ -1,8 +1,8 @@
 <script setup>
-import { onMounted, ref } from 'vue';
+import { inject, onMounted, ref, watch } from 'vue';
 import { api, irA, n0 } from '../api.js';
 
-const periodo = ref('30d');
+const periodo = inject('periodo');
 const periodos = ref([{ clave: '30d', nombre: 'Últimos 30 días' }, { clave: 'trimestral', nombre: 'Trimestral (90 días)' }, { clave: 'semestral', nombre: 'Semestral (180 días)' }, { clave: 'anual', nombre: 'Anual (365 días)' }]);
 const d = ref(null);
 const falla = ref('');
@@ -16,7 +16,7 @@ async function cargar() {
   if (mi === secuencia) leyendo.value = false;
 }
 onMounted(cargar);
-const cambiar = (v) => { periodo.value = v; cargar(); };
+watch(periodo, cargar);
 </script>
 
 <template>
@@ -24,8 +24,8 @@ const cambiar = (v) => { periodo.value = v; cargar(); };
     <div class="contexto-cab">
       <h2 class="rotulo">Situación actual del negocio</h2>
       <p class="atajos">
-        <label class="periodo">Periodo
-          <select data-periodo="1" :value="periodo" aria-label="Periodo de las cifras de ventas" @change="cambiar($event.target.value)">
+        <label class="periodo">Periodo de análisis
+          <select data-periodo="1" v-model="periodo" aria-label="Periodo de análisis de toda la pantalla" >
             <option v-for="p in periodos" :key="p.clave" :value="p.clave">{{ p.nombre }}</option>
           </select>
         </label>

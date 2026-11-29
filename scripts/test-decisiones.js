@@ -20,7 +20,7 @@ const R = Date.now();
   try {
     const login = async (c) => (await call('POST', '/api/auth/login', { correo: c, password: process.env.SEED_PASSWORD })).j.token;
     const admin = await login('admin@encombo.test'), cocina = await login('cocina@encombo.test'), almacen = await login('almacen@encombo.test');
-    const rc = await call('POST', '/api/auth/register', { nombre: 'Cliente Dec', correo: `dec${R}@prueba.test`, password: 'secreta123' }); clientes.push(rc.j.usuario.id);
+    const rc = await call('POST', '/api/auth/register', { acepta_privacidad: true, nombre: 'Cliente Dec', correo: `dec${R}@prueba.test`, password: 'secreta123' }); clientes.push(rc.j.usuario.id);
     const cli = rc.j.token;
 
     const REF = { alternativas: ['A', 'B', 'C', 'D'], escenarios: ['alta', 'media', 'baja'], pagos: [[1450, 900, 250], [950, 780, 520], [1200, 820, 380], [2100, 700, -400]], probabilidades: [0.3, 0.5, 0.2], alfa: 0.6 };
@@ -139,11 +139,34 @@ const R = Date.now();
     t('situación: ventas nunca disminuyen al ampliar el periodo', sit['30d'].j.ventas <= sit.trimestral.j.ventas && sit.trimestral.j.ventas <= sit.semestral.j.ventas && sit.semestral.j.ventas <= sit.anual.j.ventas);
     t('situación: sin periodo equivale a 30 días', (await call('GET', '/api/decisiones/situacion', undefined, admin)).j.dias === 30);
     t('situación: trae lista de periodos y cifras fijas', sit.anual.j.periodos.length === 4 && ['ventas_hoy', 'margen_pct', 'insumos_en_reorden', 'decisiones'].every((k) => typeof sit.anual.j[k] === 'number'));
-    for (const mal of ['999', "30d'; DROP TABLE pedidos;--", 'toString', '__proto__', 'constructor', '']) {
+    for (const mal of ['999', "30d'; DROP TABLE pedidos;--", 'toString', '__proto__', 'constructor']) {
       const r = await call('GET', '/api/decisiones/situacion?periodo=' + encodeURIComponent(mal), undefined, admin);
       t(`situación rechaza periodo "${mal.slice(0, 14)}"`, r.s === 400 && !/at |Error:/.test(r.texto), r.texto.slice(0, 100));
     }
     t('situación: solo administrador (401/403)', (await call('GET', '/api/decisiones/situacion')).s === 401 && (await call('GET', '/api/decisiones/situacion', undefined, cocina)).s === 403);
+
+    // --- Los análisis dependen del periodo elegido (30 días, trimestral, semestral, anual) ---
+    const wh = require('../src/services/warehouse'); await wh.cargar({ demo: true });
+    const porP = {};
+    for (const k of ['30d', 'trimestral', 'semestral', 'anual']) porP[k] = (await call('GET', '/api/decisiones/casos?periodo=' + k, undefined, admin)).j;
+    const ctP = (k) => porP[k].casos.find((x) => x.id === 'combo-temporada'), pdP = (k) => porP[k].casos.find((x) => x.id === 'produccion-diaria'), pvP = (k) => porP[k].casos.find((x) => x.id === 'proveedor');
+    t('casos por periodo: cada respuesta informa su periodo y trae los 3 casos', ['30d', 'trimestral', 'semestral', 'anual'].every((k) => porP[k].periodo && porP[k].periodo.clave === k && porP[k].casos.length === 3));
+    t('combo de temporada se calcula con las ventas del periodo y usa los combos de la app', ['30d', 'trimestral', 'semestral', 'anual'].every((k) => ctP(k).calculado === true && ctP(k).alternativas.length >= 3 && ctP(k).alternativas.every((a) => /^Combo (Mini|Clásico|Grande|Pareja)$/.test(a.nombre)) && ctP(k).alternativas.every((a) => a.pagos.length === ctP(k).escenarios.length)));
+    t('los números de cada matriz cambian con el periodo', new Set(['30d', 'trimestral', 'semestral', 'anual'].map((k) => JSON.stringify(ctP(k).alternativas.map((a) => a.pagos)))).size === 4 && new Set(['30d', 'trimestral', 'semestral', 'anual'].map((k) => JSON.stringify(pdP(k).alternativas.map((a) => a.pagos)))).size >= 3);
+    t('producción diaria calculada: pago = utilidad·min(k, demanda) − costo·sobrantes, sin pagos inventados', ['trimestral', 'anual'].every((k) => pdP(k).calculado === true && pdP(k).alternativas.every((a) => a.pagos.every(Number.isFinite)) && pdP(k).alternativas.length === 4));
+    t('proveedor: se calcula cuando hay datos suficientes (trimestre en adelante) y explica de dónde sale', ['trimestral', 'semestral', 'anual'].every((k) => pvP(k).calculado === true && pvP(k).alternativas.length >= 2 && pvP(k).alternativas.every((a) => a.pagos.every((v) => v <= 0))) && ctP('anual').origen && /Calculado|ventas/.test(ctP('anual').origen));
+    t('cuando no hay datos suficientes se usan los de ejemplo y se avisa', pvP('30d').calculado === false && /ejemplo/i.test(pvP('30d').nota_datos || ''), JSON.stringify(pvP('30d').nota_datos));
+    for (const k of ['30d', 'anual']) for (const cs of porP[k].casos) {
+      const r = await call('POST', '/api/decisiones/evaluar', { alternativas: cs.alternativas.map((a) => a.nombre), escenarios: cs.escenarios, pagos: cs.alternativas.map((a) => a.pagos), probabilidades: cs.probabilidades, alfa: 0.6 }, admin);
+      t(`periodo ${k}, caso ${cs.id}: la matriz calculada se evalúa con los 6 criterios`, r.s === 200 && r.j.evaluacion.resultados.length === 6 && !r.j.evaluacion.advertencia, r.texto.slice(0, 160));
+    }
+    for (const mal of ['999', '__proto__', "anual'--", 'toString']) t(`casos: periodo «${mal}» → 400`, (await call('GET', '/api/decisiones/casos?periodo=' + encodeURIComponent(mal), undefined, admin)).s === 400);
+    t('casos: sin sesión 401 y cocina 403', (await call('GET', '/api/decisiones/casos?periodo=anual')).s === 401 && (await call('GET', '/api/decisiones/casos?periodo=anual', undefined, cocina)).s === 403);
+    const mP = { alternativas: ctP('trimestral').alternativas.map((x) => x.nombre), escenarios: ctP('trimestral').escenarios, pagos: ctP('trimestral').alternativas.map((x) => x.pagos), probabilidades: ctP('trimestral').probabilidades, alfa: 0.6 };
+    const regP = await call('POST', '/api/decisiones', { caso_id: 'combo-temporada', periodo: 'trimestral', alternativa: mP.alternativas[0], base: 'consenso', notas: 'periodo', matriz: mP }, admin);
+    const guardada = regP.s === 201 ? (await db.query('SELECT matriz FROM decisiones WHERE id=$1', [regP.j.decision.id])).rows[0].matriz : null;
+    t('registrar una decisión guarda el periodo con el que se analizó', regP.s === 201 && guardada && guardada.periodo === 'trimestral', regP.texto.slice(0, 200));
+    await wh.quitarDemo(); await db.query('DELETE FROM dw.fact_ventas');
 
     const fs = require('fs'), path = require('path');
     const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');

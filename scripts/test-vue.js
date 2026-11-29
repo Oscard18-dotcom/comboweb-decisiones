@@ -10,7 +10,7 @@ const esperar = async (fn, ms = 8000) => { const s = Date.now(); while (Date.now
   const br = await chromium.launch(); const errores = [];
   try {
     const pg = await (await br.newContext({ viewport: { width: 1180, height: 900 }, acceptDownloads: true })).newPage();
-    pg.on('pageerror', (e) => errores.push(e.message)); pg.on('console', (m) => { if (m.type() === 'error' && !/status of 400/.test(m.text())) errores.push(m.text());  });
+    pg.on('response', (r) => { if (r.status() === 404) errores.push('404 ' + r.url()); }); pg.on('pageerror', (e) => errores.push(e.message)); pg.on('console', (m) => { if (m.type() === 'error' && !/status of 400/.test(m.text())) errores.push(m.text());  });
     await pg.goto(B); await pg.fill('#f-login [name=correo]', 'admin@encombo.test'); await pg.fill('#f-login [name=password]', process.env.SEED_PASSWORD); await pg.click('#f-login button[type=submit]');
     await pg.waitForSelector('#staff .seg button');
     await pg.click('#staff .seg button:has-text("Toma de decisiones")');
@@ -35,7 +35,7 @@ const esperar = async (fn, ms = 8000) => { const s = Date.now(); while (Date.now
     const gana = async (k) => (await fr.locator(`tr[data-criterio=${k}] td.gana`).first().textContent() || '').trim();
     t('combo de temporada: Maximin elige Regreso a clases (8,200)', /8,200/.test(await gana('maximin')), await gana('maximin'));
     t('Savage y VME coinciden con el ejemplo (Savage: San Valentín; VME: Navideño)', /6,700/.test(await gana('savage')) && /13,000/.test(await gana('vme')));
-    t('Vue: el consenso se muestra con barras de votos', await fr.locator('.voto').count() === 4 && /Navideño gana en 4 de 6/.test(await fr.locator('.card:has(.voto) p[role=status]').textContent()));
+    t('Vue: el consenso se muestra con barras de votos', await fr.locator('.voto').count() === 4 && /Combo Grande gana en 4 de 6/.test(await fr.locator('.card:has(.voto) p[role=status]').textContent()));
     const celda0 = fr.locator('.dec-tabla input[type=number]').first();
     await celda0.fill('99000');
     t('al editar un pago se recalcula solo', !!(await esperar(async () => /99,000/.test(await fr.locator('tr[data-criterio=maximax]').textContent()))));
@@ -53,10 +53,12 @@ const esperar = async (fn, ms = 8000) => { const s = Date.now(); while (Date.now
     t('registrar confirma y guarda con quién la registró', !!(await esperar(async () => /Decisión registrada/.test(await fr.locator('.okmsg').last().textContent()) && (await db.query("SELECT 1 FROM decisiones WHERE notas='Registrada desde Vue (prueba)'")).rows.length === 1)));
     await fr.locator('[data-s=hist]').click();
     t('Decisiones registradas: aparece la nueva', !!(await esperar(async () => /Registrada desde Vue/.test(await fr.locator('[data-vista=hist]').textContent()) && /Admin/i.test(await fr.locator('[data-vista=hist]').textContent()))));
+    await fr.locator('select[data-periodo]').selectOption('anual');
     await fr.locator('[data-s=dw]').click();
     t('Data warehouse: ya no muestra el diagrama ni el texto explicativo del ETL', !!(await esperar(async () => (await fr.locator('[data-kpis] .kpi').count()) === 4)) && (await fr.locator('svg').count()) === 0 && !/Qué es el almacén de datos|esquema de estrella/.test(await fr.locator('[data-vista=dw]').textContent()));
     t('el warehouse muestra solo datos de prueba, sin pulsar nada (KPIs y gráficas)', !!(await esperar(async () => (await fr.locator('[data-kpis] .kpi').count()) === 4 && (await fr.locator('.cols .col').count()) >= 12, 20000)) && (await db.query("SELECT 1 FROM pedidos p JOIN usuarios u ON u.id=p.cliente_id WHERE u.correo='ventas.demo@encombo.test' LIMIT 1")).rows.length === 1);
-    t('el warehouse muestra las ventas por combo y ya no zona ni municipio', (await fr.locator('[data-vista=dw]').textContent()).match(/Combo Otoño/) && /Combo Navideño/.test(await fr.locator('[data-vista=dw]').textContent()) && /Combo San Valentín/.test(await fr.locator('[data-vista=dw]').textContent()) && /Combo Regreso a clases/.test(await fr.locator('[data-vista=dw]').textContent()) && /Combo personalizado/.test(await fr.locator('[data-vista=dw]').textContent()) && !/municipio|zona de entrega/i.test(await fr.locator('[data-vista=dw]').textContent()));
+    const dwTxt = await fr.locator('[data-vista=dw]').textContent();
+    t('el warehouse muestra las ventas por combo (Mini, Clásico, Grande, Pareja, personalizado) y ya no zona ni municipio', ['Combo Mini', 'Combo Clásico', 'Combo Grande', 'Combo Pareja', 'Combo personalizado'].every((n) => dwTxt.includes(n)) && !/Combo (Otoño|Navideño|San Valentín|Regreso a clases)/.test(dwTxt) && !/municipio|zona de entrega/i.test(dwTxt) && /anual \(365/.test(dwTxt) && /Ventas del periodo/.test(dwTxt));
     t('se quitaron los textos sobrantes (coincide con el Dashboard, relación con decisiones, registro y libro)', (await fr.locator('[data-conc]').count()) === 0 && !/Relación con las decisiones/.test(await fr.locator('[data-vista=dw]').textContent()));
     t('ya no hay botones de cargar ni de quitar la demostración, ni filtros de origen', (await fr.locator('[data-acc=etl-demo], [data-acc=etl], [data-acc=quitar-demo], [data-origen]').count()) === 0);
     const [dl2] = await Promise.all([pg.waitForEvent('download', { timeout: 8000 }), fr.locator('[data-acc=exportar-dw]').click()]);
@@ -66,10 +68,10 @@ const esperar = async (fn, ms = 8000) => { const s = Date.now(); while (Date.now
     t('Weka: cada bloque tiene un botón «Descargar ARFF» activo', !!(await esperar(async () => (await fr.locator('[data-weka] button:has-text("Descargar ARFF"):not([disabled])').count()) === 3)));
     const [dlw] = await Promise.all([pg.waitForEvent('download', { timeout: 8000 }), fr.locator('[data-acc=arff-proveedor]').click()]);
     const txtw = require('fs').readFileSync(await dlw.path(), 'utf8');
-    t('Weka: «Descargar ARFF» de proveedor baja proveedor.arff con @RELATION, atributos y datos', dlw.suggestedFilename() === 'proveedor.arff' && /@RELATION proveedor/.test(txtw) && /@ATTRIBUTE puntual \{no,si\}/.test(txtw) && /@DATA/.test(txtw) && txtw.charCodeAt(0) !== 0xfeff, dlw.suggestedFilename());
+    t('Weka: «Descargar ARFF» de proveedor baja proveedor.arff con @RELATION, atributos y datos', dlw.suggestedFilename() === 'proveedor_anual.arff' && /@RELATION proveedor/.test(txtw) && /@ATTRIBUTE puntual \{no,si\}/.test(txtw) && /@DATA/.test(txtw) && txtw.charCodeAt(0) !== 0xfeff, dlw.suggestedFilename());
     t('Weka: ya no hay botones de CSV', (await fr.locator('[data-weka] button:has-text("CSV")').count()) === 0);
     const [dlt] = await Promise.all([pg.waitForEvent('download', { timeout: 8000 }), fr.locator('[data-acc=arff-combo_temporada]').click()]);
-    t('Weka: «Descargar ARFF» de combo de temporada baja combo_temporada.arff', dlt.suggestedFilename() === 'combo_temporada.arff');
+    t('Weka: «Descargar ARFF» de combo de temporada baja combo_temporada.arff', dlt.suggestedFilename() === 'combo_temporada_anual.arff');
     // --- Análisis con Weka en Java (si el servidor tiene Java y la librería) ---
     const hayJava = !!(await fr.locator('[data-acc=java-proveedor]').count());
     if (hayJava) {
@@ -79,7 +81,26 @@ const esperar = async (fn, ms = 8000) => { const s = Date.now(); while (Date.now
       t('Weka (Java): producción diaria muestra regresión con error típico', !!(await esperar(async () => /Regresión lineal/.test(await fr.locator('[data-resultado=produccion_diaria]').textContent().catch(() => '')) && /RMSE/.test(await fr.locator('[data-resultado=produccion_diaria]').textContent()), 30000)));
       await fr.locator('[data-acc=java-proveedor]').click();
       t('Weka (Java): proveedor explica que se excluyó dias_entrega', !!(await esperar(async () => /dias_entrega/.test(await fr.locator('[data-resultado=proveedor]').textContent().catch(() => '')), 30000)));
+      t('Weka: muestra gráficas, comparación de algoritmos y hallazgos en palabras', !!(await esperar(async () => (await fr.locator('[data-resultado=combo_temporada] [data-grafica]').count()) >= 3 && (await fr.locator('[data-resultado=combo_temporada] [data-hallazgos] li').count()) >= 2 && /Combo Grande/.test(await fr.locator('[data-resultado=combo_temporada] [data-hallazgos]').textContent()), 10000)));
+      t('Weka: explica qué es, cada algoritmo, cómo leer los números y cómo ayuda a decidir', /minería de datos/.test(await fr.locator('[data-weka-guia]').textContent()) && /ZeroR/.test(await fr.locator('[data-weka-guia]').textContent()) && /J48/.test(await fr.locator('[data-weka-guia]').textContent()) && /Kappa/.test(await fr.locator('[data-weka-guia]').textContent()) && (await fr.locator('[data-weka=combo_temporada]').textContent()).includes('Cómo ayuda a decidir') && (await fr.locator('[data-resultado=combo_temporada] [data-decision]').count()) === 1);
+      await pg.screenshot({ path: '/tmp/vue-weka.png', fullPage: true }).catch(() => {});
+      const filasAntes = (await fr.locator('[data-weka=combo_temporada] [data-filas]').textContent()).trim();
+      await fr.locator('select[data-periodo]').selectOption('30d');
+      t('al cambiar el periodo, Weka borra los resultados anteriores y cuenta las filas del nuevo periodo', !!(await esperar(async () => (await fr.locator('[data-resultado]').count()) === 0 && (await fr.locator('[data-weka=combo_temporada] [data-filas]').textContent()).trim() !== filasAntes && /Últimos 30 días/.test(await fr.locator('[data-weka-periodo]').textContent()), 10000)));
+      await fr.locator('[data-acc=java-combo_temporada]').click();
+      t('Weka con 30 días: el análisis indica el periodo y es distinto al anual', !!(await esperar(async () => { const x = await fr.locator('[data-resultado=combo_temporada]').textContent().catch(() => ''); return /Últimos 30 días/.test(x) && /J48|ZeroR/.test(x); }, 30000)));
     } else console.log('INFO sin Java en este equipo: se omiten las pruebas del análisis con Weka (Java).');
+    // El periodo elegido arriba cambia las matrices de decisión (Analizar)
+    await fr.locator('[data-s=analizar]').click().catch(() => {});
+    await fr.locator('[data-caso=combo-temporada]').click();
+    await fr.locator('select[data-periodo]').selectOption('anual');
+    const celdas = async () => (await fr.locator('.dec-tabla input[type=number]').evaluateAll((l) => l.map((x) => x.value))).join();
+    const cAnual = await esperar(async () => { const c = await celdas(); return c && !/^14000,9500,4000/.test(c) ? c : null; }, 10000);
+    await fr.locator('select[data-periodo]').selectOption('trimestral');
+    const cTrim = await esperar(async () => { const c = await celdas(); return c && c !== cAnual ? c : null; }, 10000);
+    t('Analizar: al cambiar el periodo la matriz se recalcula con las ventas de ese periodo', !!cAnual && !!cTrim && cAnual !== cTrim, cAnual + ' / ' + cTrim);
+    t('Analizar: indica si los números son calculados con las ventas del periodo', /Calculado con tus ventas/.test(await fr.locator('[data-origen]').first().textContent().catch(() => '')));
+    await pg.screenshot({ path: '/tmp/vue-analizar.png', fullPage: true }).catch(() => {});
     await fr.locator('[data-s=hist]').click();
     await fr.locator('[data-ir=rep]').first().click();
     t('el enlace "Abrir Reportes" cambia a la pestaña Reportes', !!(await esperar(async () => (await pg.locator('#staff > .seg button.on').textContent()) === 'Reportes')));

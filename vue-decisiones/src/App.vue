@@ -1,11 +1,14 @@
 <script setup>
-import { ref } from 'vue';
+import { provide, ref } from 'vue';
 import Analizar from './componentes/Analizar.vue';
 import Historial from './componentes/Historial.vue';
 import Warehouse from './componentes/Warehouse.vue';
 import Weka from './componentes/Weka.vue';
 import Contexto from './componentes/Contexto.vue';
 
+// Un solo periodo para toda la pantalla: situación, matrices de decisión, almacén de datos y Weka.
+const periodo = ref('30d');
+provide('periodo', periodo);
 const vista = ref('analizar');
 const vistas = [
   { k: 'analizar', n: 'Analizar una decisión' },

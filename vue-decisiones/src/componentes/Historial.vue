@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, ref } from 'vue';
-import { api, fechaHora } from '../api.js';
+import { api, fechaHora, NOMBRE_PERIODO } from '../api.js';
 const BASES = { consenso: 'Consenso de los criterios', maximin: 'Maximin (Wald)', maximax: 'Maximax', laplace: 'Laplace', hurwicz: 'Hurwicz', savage: 'Savage (arrepentimiento)', vme: 'VME (valor monetario esperado)' };
 const lista = ref([]); const error = ref(''); const cargando = ref(true);
 onMounted(async () => {
@@ -19,7 +19,7 @@ onMounted(async () => {
       <time class="fecha">{{ fechaHora(d.creado_en) }}</time>
       <div class="cuerpo">
         <h3>{{ d.titulo }}: <em>{{ d.alternativa }}</em></h3>
-        <p class="mu">Basada en {{ BASES[d.base] ?? d.base }} · Registró {{ d.usuario || '—' }}</p>
+        <p class="mu">Basada en {{ BASES[d.base] ?? d.base }} · Registró {{ d.usuario || '—' }}<template v-if="d.matriz && d.matriz.periodo"> · Periodo analizado: {{ NOMBRE_PERIODO[d.matriz.periodo] }}</template></p>
         <p v-if="d.notas">{{ d.notas }}</p>
         <details>
           <summary>Qué decía cada criterio</summary>

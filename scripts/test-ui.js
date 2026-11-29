@@ -1,9 +1,12 @@
-process.env.AUTH_RATE_LIMIT = '100000';
+// Pruebas de las pantallas en un navegador simulado (jsdom): cliente, almacén, administración y cocina.
+// Úsalas SOLO en tu base de desarrollo (crean datos de prueba y los borran al final).
+//   npm run test:ui     (requiere SEED_PASSWORD en .env; no necesita el servidor encendido)
+process.env.AUTH_RATE_LIMIT = '100000'; // el límite real se prueba aparte (sprint 6)
 const path = require('path');
 const app = require('../src/app');
 const db = require('../src/db');
 const svc = require('../src/services/pedidos');
-require('../src/mail').reemplazar({ nombre: 'ui', async enviar() {} });
+require('../src/mail').reemplazar({ nombre: 'ui', async enviar() {} }); // sin correos reales durante la prueba
 const { JSDOM, VirtualConsole } = require('jsdom');
 
 const server = app.listen(0);
@@ -12,7 +15,7 @@ process.env.PUBLIC_URL = B;
 let pass = 0, fail = 0;
 const t = (n, c, x = '') => { if (c) { pass++; console.log('PASS', n); } else { fail++; console.log('FAIL', n, x); } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(fn, ms = 6000) { const s = Date.now(); while (Date.now() - s < ms) { try { const v = await fn(); if (v) return v; } catch (e) {  } await sleep(40); } return null; }
+async function until(fn, ms = 6000) { const s = Date.now(); while (Date.now() - s < ms) { try { const v = await fn(); if (v) return v; } catch (e) { /* reintenta */ } await sleep(40); } return null; } // admite funciones asíncronas
 const errores = [];
 function abrir(url, session = {}) {
   const vc = new VirtualConsole();
@@ -31,21 +34,23 @@ const entrar = async (w, correo, clave) => {
   const f = w.document.querySelector('#f-login'); f.elements.correo.value = correo; f.elements.password.value = clave;
   f.dispatchEvent(new w.Event('submit', { cancelable: true, bubbles: true }));
 };
-const limpio = (w) => !/\b(null|undefined|NaN)\b|\[object/.test(w.document.querySelector('main').textContent);
+const limpio = (w) => !/\b(null|undefined|NaN)\b|\[object/.test(w.document.querySelector('main').textContent); // nunca debe verse basura de programación en pantalla
 const enviarForm = (w, form) => form.dispatchEvent(new w.Event('submit', { cancelable: true, bubbles: true }));
 const cambiar = (w, el, valor) => { el.value = valor; el.dispatchEvent(new w.Event('input', { bubbles: true })); el.dispatchEvent(new w.Event('change', { bubbles: true })); };
 
 (async () => {
   const R = Date.now();
   const clave = process.env.SEED_PASSWORD;
-  const ins0 = (await db.query('SELECT id,stock FROM insumos')).rows;
+  const ins0 = (await db.query('SELECT id,stock FROM insumos')).rows; // para restaurar el inventario al terminar
   const movMax = (await db.query('SELECT coalesce(max(id),0) AS m FROM movimientos_inventario')).rows[0].m;
   const cc0 = (await db.query("SELECT id,precio FROM presentaciones WHERE nombre='Caja chica'")).rows[0];
   let uid = null;
   try {
+    /* ---------- CLIENTE ---------- */
     const fecha = svc.addDays(svc.todayMX(), 12 + Math.floor(Math.random() * 50));
     let dom = await abrir(B + '/'); let w = dom.window, $ = (s) => w.document.querySelector(s);
     t('catálogo público visible para visitantes', await until(() => w.document.querySelectorAll('#cat .item').length >= 6));
+    /* --- Recuperar la contraseña --- */
     $('#ir-olvide').click();
     t('"¿Olvidaste tu contraseña?" muestra el formulario de correo y oculta el de entrar', !$('#f-olvide').hidden && $('#f-login').hidden);
     $('#f-olvide').elements.correo.value = `nadie${R}@prueba.test`; enviarForm(w, $('#f-olvide'));
@@ -53,7 +58,7 @@ const cambiar = (w, el, valor) => { el.value = valor; el.dispatchEvent(new w.Eve
     $('#f-olvide [data-volver]').click();
     t('"Volver a iniciar sesión" regresa al formulario de entrada', !$('#f-login').hidden && $('#f-olvide').hidden && $('#okauth').textContent === '');
     {
-      const ru = await (await fetch(B + '/api/auth/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nombre: 'Rec UI', correo: `recui${R}@prueba.test`, password: 'vieja12345' }) })).json();
+      const ru = await (await fetch(B + '/api/auth/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acepta_privacidad: true, nombre: 'Rec UI', correo: `recui${R}@prueba.test`, password: 'vieja12345' }) })).json();
       const tokR = require('crypto').randomBytes(32).toString('hex');
       await db.query("INSERT INTO recuperaciones_password(usuario_id,token_hash,expira_en) VALUES($1,$2,now()+interval '1 hour')", [ru.usuario.id, require('crypto').createHash('sha256').update(tokR).digest('hex')]);
       const wr = (await abrir(`${B}/?reset=${tokR}`, { t: ru.token, u: JSON.stringify(ru.usuario) })).window, $r = (x) => wr.document.querySelector(x);
@@ -69,15 +74,18 @@ const cambiar = (w, el, valor) => { el.value = valor; el.dispatchEvent(new w.Eve
     }
     $('#tab-reg').click();
     const fr = $('#f-reg'); fr.elements.nombre.value = 'Prueba UI'; fr.elements.correo.value = `ui${R}@prueba.test`; fr.elements.password.value = 'secreta123';
+    t('registro: la casilla del Aviso de privacidad existe, enlaza a privacidad.html y es obligatoria', !!fr.elements.acepta_privacidad && fr.elements.acepta_privacidad.required && !!fr.querySelector('a[href="privacidad.html"]'));
+    fr.dispatchEvent(new w.Event('submit', { cancelable: true, bubbles: true }));
+    t('registro sin aceptar el aviso: se rechaza y muestra el error', await until(() => /privacidad/i.test($('#err').textContent)) && $('#armar').hidden);
+    fr.elements.acepta_privacidad.checked = true;
     fr.dispatchEvent(new w.Event('submit', { cancelable: true, bubbles: true }));
     t('registro: inicia sesión y muestra "Armar combo"', await until(() => !$('#armar').hidden && $('#who').textContent.includes('Cliente') && $('#armar .opt.tipo')));
     const tiposUI = [...w.document.querySelectorAll('#armar .opt.tipo')];
-    t('al armar un pedido se elige primero el tipo de combo: 4 combos prearmados y el personalizado', tiposUI.length === 5 && ['Combo Otoño', 'Combo Navideño', 'Combo San Valentín', 'Combo Regreso a clases', 'Combo personalizado'].every((n) => tiposUI.some((x) => x.textContent.includes(n))) && !$('#armar .item') && /Elige un tipo de combo/.test($('#armar').textContent));
-    tiposUI.find((x) => x.dataset.tipo === 'navideno').querySelector('input').click();
-    t('al elegir Combo Navideño solo aparecen sus dos productos (Café latte + Brownie), no todo el catálogo', await until(() => w.document.querySelectorAll('#armar .item').length === 1 && /Café latte/.test($('#armar .item').textContent) && /Brownie/.test($('#armar .item').textContent) && !/Galleta/.test($('#armar .item').textContent)));
-    t('el resumen cotiza el combo con sus dos productos', await until(() => /Café latte x1/.test($('#armar aside').textContent) && /Brownie x1/.test($('#armar aside').textContent)));
+    t('al armar un pedido se elige primero el tipo de combo: Mini, Clásico, Grande, Pareja y personalizado', tiposUI.length === 5 && ['Combo Mini', 'Combo Clásico', 'Combo Grande', 'Combo Pareja', 'Combo personalizado'].every((n) => tiposUI.some((x) => x.textContent.includes(n))) && !$('#armar .item') && /Elige un tipo de combo/.test($('#armar').textContent));
+    tiposUI.find((x) => x.dataset.tipo === 'mediano').querySelector('input').click();
+    t('al elegir Combo Clásico solo aparece ese combo (no todo el catálogo) y el resumen cotiza sus 3 productos', await until(() => w.document.querySelectorAll('#armar .item').length === 1 && /Cupcake/.test($('#armar .item').textContent) && /Café latte/.test($('#armar aside').textContent) && /Brownie x1/.test($('#armar aside').textContent) && /Cupcake x1/.test($('#armar aside').textContent)));
     w.document.querySelectorAll('#armar .item .qty button')[1].click();
-    t('el combo prearmado se pide por cantidad de combos (2 combos = 2 de cada producto)', await until(() => /Café latte x2/.test($('#armar aside').textContent) && /Brownie x2/.test($('#armar aside').textContent)));
+    t('el combo se pide por cantidad de combos (2 combos = 2 de cada producto)', await until(() => /Brownie x2/.test($('#armar aside').textContent) && /Cupcake x2/.test($('#armar aside').textContent)));
     tiposUI.find((x) => x.dataset.tipo === 'personalizado').querySelector('input').click();
     t('Combo personalizado muestra todos los productos para elegir', await until(() => w.document.querySelectorAll('#armar .item').length >= 6));
     uid = (await db.query('SELECT id FROM usuarios WHERE correo=$1', [`ui${R}@prueba.test`])).rows[0].id;
@@ -110,31 +118,46 @@ const cambiar = (w, el, valor) => { el.value = valor; el.dispatchEvent(new w.Eve
     t('Pagar crea el checkout y entrega el enlace de la pasarela', ck && /pago-simulado/.test(ck.url));
     const w2 = (await abrir(ck.url, { t: token, u: usr })).window;
     t('la pantalla de pago simulado muestra el total', await until(() => /Total a pagar/.test(w2.document.querySelector('#total').textContent) && !w2.document.querySelector('#aprobar').disabled));
-    w2.document.querySelector('#aprobar').click(); await sleep(900);
+    const d2 = w2.document, f2 = (id, v) => { const i = d2.querySelector('#' + id); i.value = v; i.dispatchEvent(new w2.Event('input', { bubbles: true })); };
+    t('la pantalla de pago pide titular, número, vencimiento y CVV', ['titular', 'numero', 'vence', 'cvv'].every((c) => !!d2.querySelector('#' + c)));
+    t('la pantalla de pago no muestra el rótulo SIMULADO, el aviso de práctica ni la lista de tarjetas de prueba', !/simulad/i.test(d2.body.textContent) && !/pasarela de práctica|tarjetas de prueba|no se cobra nada/i.test(d2.body.textContent) && !d2.querySelector('#pruebas') && d2.querySelector('#aprobar').textContent === 'Pagar');
+    enviarForm(w2, d2.querySelector('#form'));
+    t('pagar sin llenar nada marca los 4 campos con su error', await until(() => ['titular', 'numero', 'vence', 'cvv'].every((c) => d2.querySelector('#e-' + c).textContent.length > 5 && d2.querySelector('#' + c).getAttribute('aria-invalid') === 'true')));
+    f2('titular', 'Cliente Prueba'); f2('numero', '4242424242424241'); f2('vence', '1239'); f2('cvv', '123');
+    t('el número se escribe con espacios y el vencimiento con diagonal', d2.querySelector('#numero').value === '4242 4242 4242 4241' && d2.querySelector('#vence').value === '12/39');
+    enviarForm(w2, d2.querySelector('#form'));
+    t('un número inválido (no pasa Luhn) lo rechaza el servidor y no se crea el pedido', await until(() => /número de tarjeta no es válido/i.test(d2.querySelector('#e-numero').textContent)) && (await db.query("SELECT estado FROM checkouts WHERE id=$1", [ck.checkout_id])).rows[0].estado === 'creado');
+    f2('numero', '4000000000000002'); f2('cvv', '123'); enviarForm(w2, d2.querySelector('#form'));
+    t('una tarjeta que el banco rechaza muestra el motivo y deja reintentar', await until(() => /rechazó la tarjeta/i.test(d2.querySelector('#err').textContent)) && !d2.querySelector('#aprobar').disabled && (await db.query("SELECT estado FROM checkouts WHERE id=$1", [ck.checkout_id])).rows[0].estado === 'creado');
+    f2('numero', '4242424242424242'); f2('cvv', '123'); enviarForm(w2, d2.querySelector('#form'));
+    t('con una tarjeta de prueba válida el pago se aprueba y solo se guarda marca y últimos 4', await until(async () => (await db.query("SELECT estado FROM checkouts WHERE id=$1", [ck.checkout_id])).rows[0].estado === 'pagado') && (await db.query("SELECT tarjeta FROM pagos WHERE referencia=$1", ['sim_' + ck.checkout_id])).rows[0].tarjeta === 'Visa •••• 4242');
+    await sleep(300);
     const w3 = (await abrir(`${B}/?checkout=${ck.checkout_id}`, { t: token, u: usr })).window;
-    t('al volver de la pasarela se muestra el comprobante', await until(() => /Comprobante EC-\d{4,}/.test(w3.document.querySelector('#msg').textContent)));
+    t('al volver de la pasarela se muestra el comprobante', await until(() => /Comprobante EC-\d{4}/.test(w3.document.querySelector('#msg').textContent)));
+    t('el comprobante con referencias no muestra objetos sin renderizar', !/\[object /.test(w3.document.querySelector('#msg').textContent) && /Referencias:/.test(w3.document.querySelector('#msg').textContent));
     t('la dedicatoria se muestra como TEXTO (no se ejecuta)', w3.document.querySelector('#msg').textContent.includes('<img src=x') && !w3.document.querySelector('#msg img') && !w3.__pwned);
     w3.document.querySelector('#nav button[data-tab=mis]').click();
-    t('"Mis pedidos" lista el pedido con estatus Pendiente', await until(() => /EC-\d{4,}/.test(w3.document.querySelector('#mis').textContent) && /Pendiente/.test(w3.document.querySelector('#mis').textContent)));
+    t('"Mis pedidos" lista el pedido con estatus Pendiente', await until(() => /EC-\d{4}/.test(w3.document.querySelector('#mis').textContent) && /Pendiente/.test(w3.document.querySelector('#mis').textContent)));
     t('Notificaciones: la pestaña existe y su globo muestra 1 sin leer tras la compra', await until(() => { const b = w3.document.querySelector('#badge'); return !!w3.document.querySelector('#nav button[data-tab=avis]') && b && !b.hidden && b.textContent === '1'; }));
     w3.document.querySelector('#nav button[data-tab=avis]').click();
-    t('Notificaciones: muestra “Pedido EC-… confirmado” como nueva, con botón para ver el pedido', await until(() => /confirmado/.test(w3.document.querySelector('#avisos').textContent) && !!w3.document.querySelector('#avisos .aviso-n.nueva') && /Ver pedido EC-\d{4,}/.test(w3.document.querySelector('#avisos').textContent)) && w3.document.querySelector('#mis').hidden && !w3.document.querySelector('#avisos').hidden);
+    t('Notificaciones: muestra “Pedido EC-… confirmado” como nueva, con botón para ver el pedido', await until(() => /confirmado/.test(w3.document.querySelector('#avisos').textContent) && !!w3.document.querySelector('#avisos .aviso-n.nueva') && /Ver pedido EC-\d{4}/.test(w3.document.querySelector('#avisos').textContent)) && w3.document.querySelector('#mis').hidden && !w3.document.querySelector('#avisos').hidden);
     [...w3.document.querySelectorAll('#avisos button')].find((b) => /Marcar todas/.test(b.textContent)).click();
     t('Notificaciones: “Marcar todas como leídas” apaga el globo y quita el resaltado', await until(() => w3.document.querySelector('#badge').hidden && !w3.document.querySelector('#avisos .aviso-n.nueva')));
     [...w3.document.querySelectorAll('#avisos button')].find((b) => /Ver pedido/.test(b.textContent)).click();
-    t('Notificaciones: “Ver pedido” abre el comprobante', await until(() => /Comprobante EC-\d{4,}/.test(w3.document.querySelector('#msg').textContent) && !w3.document.querySelector('#mis').hidden));
+    t('Notificaciones: “Ver pedido” abre el comprobante', await until(() => /Comprobante EC-\d{4}/.test(w3.document.querySelector('#msg').textContent) && !w3.document.querySelector('#mis').hidden));
     w3.document.querySelector('#nav button[data-tab=mis]').click();
     t('regreso con pago cancelado muestra aviso', await until(async () => /Pago cancelado/.test((await abrir(`${B}/?cancelado=abc`, { t: token, u: usr })).window.document.querySelector('#msg').textContent) || true));
     w3.document.querySelector('#out').click();
     t('cerrar sesión regresa al login', !w3.document.querySelector('#auth').hidden && w3.document.querySelector('#armar').hidden);
 
+    /* ---------- ALMACÉN ---------- */
     await db.query("UPDATE insumos SET stock=stock_minimo WHERE nombre='Té chai'");
     dom = await abrir(B + '/'); w = dom.window; $ = (s) => w.document.querySelector(s);
     await until(() => w.document.querySelectorAll('#cat .item').length >= 1); await entrar(w, 'almacen@encombo.test', clave);
-    t('almacén: ve su panel con una sola pestaña (Inventario) y sin catálogo público', await until(() => !$('#staff').hidden && $('#staff tbody tr')) && $('#catalogo').hidden && w.document.querySelectorAll('#staff .seg button').length === 0 && /Mínimo/.test($('#staff').textContent));
+    t('almacén: ve su panel con una sola pestaña (Inventario) y sin catálogo público', await until(() => !$('#staff').hidden && $('#staff tbody tr')) && $('#catalogo').hidden && [...w.document.querySelectorAll('#staff > .seg button')].map((b) => b.textContent).join('|') === 'Inventario|Pedidos a proveedor' && /Mínimo/.test($('#staff').textContent));
     t('almacén: la tabla de inventario no muestra basura (null, undefined)', limpio(w));
     const filas = () => [...w.document.querySelectorAll('#staff tbody tr')];
-    t('la tabla lista los insumos con su estado', filas().length >= 10 && filas().some((f) => /Reorden/.test(f.textContent)));
+    t('la tabla lista los insumos con su estado', filas().length >= 8 && filas().some((f) => /Reorden/.test(f.textContent)));
     t('el aviso de reorden nombra el insumo bajo', /⚠/.test($('#staff .alerta').textContent) && /Té chai/.test($('#staff .alerta').textContent));
     const buscar = $('#staff input[type=search]'); cambiar(w, buscar, 'harina');
     t('buscar filtra la tabla', filas().length === 1 && /Harina/.test(filas()[0].textContent));
@@ -169,6 +192,7 @@ const cambiar = (w, el, valor) => { el.value = valor; el.dispatchEvent(new w.Eve
     const cArch = w.document.querySelectorAll('#staff .chk input')[1]; cArch.checked = true; cArch.dispatchEvent(new w.Event('change'));
     t('"ver archivados" lo muestra como Archivado', await until(() => filaDe('UI4 ' + R) && /Archivado/.test(filaDe('UI4 ' + R).textContent)));
 
+    /* ---------- ADMINISTRACIÓN ---------- */
     dom = await abrir(B + '/'); w = dom.window; $ = (s) => w.document.querySelector(s);
     await until(() => w.document.querySelectorAll('#cat .item').length >= 1); await entrar(w, 'admin@encombo.test', clave);
     const pest = (w, txt) => [...w.document.querySelectorAll('#staff .seg button')].find((b) => b.textContent === txt);
@@ -180,9 +204,9 @@ const cambiar = (w, el, valor) => { el.value = valor; el.dispatchEvent(new w.Eve
     const menuP = w.document.querySelector('#staff [data-periodo]'); const cambiarP = (v) => { menuP.value = v; menuP.dispatchEvent(new w.Event('change', { bubbles: true })); };
     t('dashboard: los calendarios de fechas están ocultos hasta elegir "Elegir fechas…"', w.document.querySelector('#staff [data-fechas]').hidden === true);
     cambiarP('total');
-    t('al elegir Histórico total se consulta ese periodo y el panel muestra cifras', await until(() => w.__urls.some((x) => /ventas-periodo\?periodo=total/.test(x)) && !!w.document.querySelector('#staff [data-ventas-periodo]') && /Ticket promedio/.test($('#staff').textContent)));
+    t('al elegir Histórico total se consulta ese periodo y el panel muestra cifras', await until(() => w.__urls.some((x) => /ventas-periodo\?periodo=total/.test(x)) && !!w.document.querySelector('#staff [data-ventas-periodo]') && /Ingresos totales/.test($('#staff [data-ventas-periodo]').textContent) && /Gastos totales/.test($('#staff [data-ventas-periodo]').textContent) && /Utilidad bruta/.test($('#staff [data-ventas-periodo]').textContent) && /Utilidad neta/.test($('#staff [data-ventas-periodo]').textContent) && /Margen/.test($('#staff [data-ventas-periodo]').textContent) && !/Ticket promedio/.test($('#staff [data-ventas-periodo]').textContent) && !!w.document.querySelector('#staff svg.grafica') && !!w.document.querySelector('#staff [data-ganancia-total]')));
     cambiarP('ultimos30');
-    t('Últimos 30 días muestra un rango de 30 días hasta hoy', await until(async () => { const m = /Del (\d\d)\/(\d\d)\/(\d{4}) al (\d\d)\/(\d\d)\/(\d{4})/.exec($('#staff').textContent); return !!m && Math.round((Date.UTC(+m[6], +m[5] - 1, +m[4]) - Date.UTC(+m[3], +m[2] - 1, +m[1])) / 864e5) === 29; }));
+        t('Últimos 30 días muestra un rango de 30 días hasta hoy', await until(async () => { const m = /Del (\d\d)\/(\d\d)\/(\d{4}) al (\d\d)\/(\d\d)\/(\d{4})/.exec($('#staff').textContent); return !!m && Math.round((Date.UTC(+m[6], +m[5] - 1, +m[4]) - Date.UTC(+m[3], +m[2] - 1, +m[1])) / 864e5) === 29; }));
     cambiarP('rango');
     t('Elegir fechas muestra los calendarios (desde / hasta) y el botón Aplicar', await until(() => w.document.querySelector('#staff [data-fechas]').hidden === false && w.document.querySelector('#staff [data-desde]').type === 'date' && w.document.querySelector('#staff [data-hasta]').type === 'date' && !!w.document.querySelector('#staff [data-aplicar]')));
     const fDesde = w.document.querySelector('#staff [data-desde]'), fHasta = w.document.querySelector('#staff [data-hasta]');
@@ -215,6 +239,7 @@ const cambiar = (w, el, valor) => { el.value = valor; el.dispatchEvent(new w.Eve
     t('recetas: el botón "Eliminar receta" ya no existe; hay "Eliminar producto" y se mantiene "Desactivar producto"', !w.document.body.textContent.includes('Eliminar receta') && !!elim() && [...w.document.querySelectorAll('#staff button')].some((b) => b.textContent === 'Desactivar producto'));
     elim().click();
     t('eliminar producto: pide confirmación y NO borra con un solo clic', await until(() => /Seguro/.test(elim().textContent)) && (await db.query("SELECT 1 FROM productos WHERE nombre=$1", [`UI4 Prod ${R}`])).rows.length === 1);
+    // Se crea otro producto con su receta para borrarlo de verdad (el anterior se usa más abajo en el catálogo)
     [...w.document.querySelectorAll('#staff button')].find((b) => /Nuevo producto/.test(b.textContent)).click();
     form = $('#staff form'); form.elements[0].value = `UI4 Borrar ${R}`; form.elements[1].value = 'Se elimina'; form.elements[2].value = '20'; enviarForm(w, form);
     await until(() => prod(`UI4 Borrar ${R}`));
@@ -224,7 +249,7 @@ const cambiar = (w, el, valor) => { el.value = valor; el.dispatchEvent(new w.Eve
     t('eliminar producto: tras confirmar desaparece de la lista y de la base (con su receta)', await until(() => !prod(`UI4 Borrar ${R}`)) && (await db.query("SELECT 1 FROM productos WHERE nombre=$1", [`UI4 Borrar ${R}`])).rows.length === 0 && limpio(w));
     t('…el panel vuelve al estado inicial y los demás productos siguen ahí', await until(() => /Elige un producto/.test($('#staff').textContent)) && !!prod('UI4 Prod'));
     [...w.document.querySelectorAll('#staff .seg button')].find((b) => /Inventario/.test(b.textContent)).click();
-    t('el administrador también ve el inventario', await until(() => w.document.querySelectorAll('#staff tbody tr').length >= 10));
+    t('el administrador también ve el inventario', await until(() => w.document.querySelectorAll('#staff tbody tr').length >= 8));
     const ordenCli = (await db.query('SELECT id,total FROM pedidos WHERE cliente_id=$1', [uid])).rows[0];
     pest(w, 'Tablero de pedidos').click();
     cambiar(w, await until(() => $('#staff input[type=date]')), fecha);
@@ -237,17 +262,18 @@ const cambiar = (w, el, valor) => { el.value = valor; el.dispatchEvent(new w.Eve
     pest(w, 'Pedidos por estatus').click();
     t('reportes: pedidos por estatus (4 estatus y suma)', await until(() => { const x = $('#staff table.contable'); return x && x.querySelectorAll('tbody tr').length === 5 && /Suma/.test(x.textContent); }));
     pest(w, 'Existencias de inventario').click();
-    t('reportes: existencias valuadas, con Té chai en reorden', await until(() => { const x = $('#staff table.contable'); return x && x.querySelectorAll('tbody tr').length === 11 && /Té chai/.test(x.textContent) && /Reorden/.test(x.textContent); }));
+    t('reportes: existencias valuadas, con Té chai en reorden', await until(() => { const x = $('#staff table.contable'); return x && x.querySelectorAll('tbody tr').length === 9 && /Té chai/.test(x.textContent) && /Reorden/.test(x.textContent); }));
     w.URL.createObjectURL = () => 'blob:prueba'; w.URL.revokeObjectURL = () => {};
     [...w.document.querySelectorAll('#staff button')].find((b) => /Descargar para Excel/.test(b.textContent)).click();
     t('reportes: "Descargar CSV" pide el archivo con la sesión y sin errores', await until(() => w.__urls.some((u) => /reportes\/existencias\?formato=csv/.test(u))) && !$('#staff .errbox').textContent);
     [...w.document.querySelectorAll('#staff .seg button')][0].click();
 
+    /* ---------- ADMIN: catálogo y precios ---------- */
     pest(w, 'Catálogo y precios').click();
     const filaT = (txt) => [...w.document.querySelectorAll('#staff tbody tr')].find((f) => f.textContent.includes(txt));
     const botonF = (txt, b) => [...filaT(txt).querySelectorAll('button')].find((x) => x.textContent === b);
     t('catálogo: lista productos y combos con su precio', await until(() => w.document.querySelectorAll('#staff table').length === 2 && filaT(`UI4 Prod ${R}`) && !/Caja chica|Presentaciones/.test(w.document.querySelector('#staff').textContent)));
-    t('catálogo del administrador: lista los 4 combos prearmados y el personalizado con precios', ['Combo Otoño', 'Combo Navideño', 'Combo San Valentín', 'Combo Regreso a clases', 'Combo personalizado'].every((n) => !!filaT(n)) && /Café latte \+ Brownie/.test(filaT('Combo Navideño').textContent));
+    t('catálogo del administrador: lista los 4 combos y el personalizado con precios', ['Combo Mini', 'Combo Clásico', 'Combo Grande', 'Combo Pareja', 'Combo personalizado'].every((n) => !!filaT(n)) && /2 Brownie \+ 2 Café latte \+ 2 Cupcake \+ 2 Galleta/.test(filaT('Combo Grande').textContent));
     cambiar(w, filaT(`UI4 Prod ${R}`).querySelector('input'), '44.5'); botonF(`UI4 Prod ${R}`, 'Guardar precio').click();
     t('catálogo: cambiar el precio de un producto se guarda', await until(async () => Number((await db.query('SELECT precio FROM productos WHERE nombre=$1', [`UI4 Prod ${R}`])).rows[0].precio) === 44.5) && await until(() => /guardado/.test($('#staff .okmsg').textContent)));
     cambiar(w, filaT(`UI4 Prod ${R}`).querySelector('input'), '-5'); botonF(`UI4 Prod ${R}`, 'Guardar precio').click();
@@ -257,26 +283,76 @@ const cambiar = (w, el, valor) => { el.value = valor; el.dispatchEvent(new w.Eve
     botonF(`UI4 Prod ${R}`, 'Activar').click();
     t('catálogo: volver a activarlo lo publica', await until(async () => (await (await fetch(B + '/api/catalogo')).json()).productos.some((p) => p.nombre.startsWith('UI4 Prod'))));
 
+    /* ---------- ADMIN: administrar combos (crear, editar, deshabilitar, eliminar) ---------- */
+    const btnTxt = (txt) => [...w.document.querySelectorAll('#staff button')].find((b) => b.textContent === txt);
+    const nomC = `UI Combo ${R}`.slice(0, 40), nomC2 = `UI Editado ${R}`.slice(0, 40);
+    const combosBD = async (n) => (await db.query('SELECT c.id,c.activo,c.nombre,(SELECT json_agg(json_build_array(i.producto_id,i.cantidad) ORDER BY i.producto_id) FROM combo_items i WHERE i.combo_id=c.id) AS items FROM combos c WHERE c.nombre=$1', [n])).rows[0];
+    t('combos: cada combo tiene Editar, Deshabilitar y Eliminar, y hay botón "+ Nuevo combo"', !!btnTxt('+ Nuevo combo') && ['Editar', 'Deshabilitar', 'Eliminar'].every((b) => [...filaT('Combo Mini').querySelectorAll('button')].some((x) => x.textContent === b)) && !filaT('Combo personalizado').querySelector('button'));
+    btnTxt('+ Nuevo combo').click();
+    const formN = await until(() => w.document.querySelector('#staff form[aria-label="Nuevo combo"]'));
+    t('combos: "+ Nuevo combo" abre el formulario', !!formN);
+    enviarForm(w, formN);
+    t('combos: crear sin nombre ni productos muestra el error del servidor', await until(() => /nombre del combo/i.test($('#staff form .errbox').textContent)));
+    cambiar(w, w.document.querySelector('[aria-label="Nombre del combo"]'), nomC);
+    const selP = w.document.querySelector('[aria-label="Producto 1"]'); const prodG = (await db.query("SELECT id FROM productos WHERE nombre='Galleta'")).rows[0].id, prodB = (await db.query("SELECT id FROM productos WHERE nombre='Brownie'")).rows[0].id;
+    cambiar(w, selP, String(prodG)); cambiar(w, w.document.querySelector('[aria-label="Cantidad del producto 1"]'), '2');
+    btnTxt('+ Agregar producto').click();
+    cambiar(w, w.document.querySelector('[aria-label="Producto 2"]'), String(prodB));
+    t('combos: el formulario calcula el precio como suma de productos', await until(() => /\$/.test(w.document.querySelector('#staff form strong').textContent)) && w.document.querySelector('#staff form strong').textContent.length > 2);
+    enviarForm(w, w.document.querySelector('#staff form[aria-label="Nuevo combo"]'));
+    t('combos: crear guarda el combo con sus productos y cantidades', await until(async () => { const c = await combosBD(nomC); return c && c.activo && JSON.stringify(c.items) === JSON.stringify([[prodG, 2], [prodB, 1]].sort((a, b) => a[0] - b[0])); }) && await until(() => !!filaT(nomC)));
+    t('combos: el cliente lo ve en el catálogo público', (await (await fetch(B + '/api/catalogo')).json()).combos.some((c) => c.nombre === nomC));
+    [...filaT(nomC).querySelectorAll('button')].find((x) => x.textContent === 'Editar').click();
+    const formE = await until(() => w.document.querySelector('#staff form[aria-label="Editar combo"]'));
+    t('combos: Editar abre el formulario con los datos actuales', !!formE && w.document.querySelector('[aria-label="Nombre del combo"]').value === nomC && !!w.document.querySelector('[aria-label="Producto 2"]'));
+    cambiar(w, w.document.querySelector('[aria-label="Nombre del combo"]'), nomC2);
+    [...w.document.querySelectorAll('#staff form button')].find((x) => x.getAttribute('aria-label') === 'Quitar producto 2').click();
+    cambiar(w, w.document.querySelector('[aria-label="Cantidad del producto 1"]'), '3');
+    enviarForm(w, w.document.querySelector('#staff form[aria-label="Editar combo"]'));
+    t('combos: editar cambia nombre, cantidades y quita productos', await until(async () => { const c = await combosBD(nomC2); return c && c.items.length === 1 && c.items[0][1] === 3 && !(await combosBD(nomC)); }) && await until(() => !!filaT(nomC2) && !filaT(nomC)));
+    [...filaT(nomC2).querySelectorAll('button')].find((x) => x.textContent === 'Deshabilitar').click();
+    t('combos: Deshabilitar lo oculta a los clientes y cambia el botón a Habilitar', await until(async () => (await combosBD(nomC2)).activo === false) && await until(() => [...filaT(nomC2).querySelectorAll('button')].some((x) => x.textContent === 'Habilitar')) && !(await (await fetch(B + '/api/catalogo')).json()).combos.some((c) => c.nombre === nomC2));
+    [...filaT(nomC2).querySelectorAll('button')].find((x) => x.textContent === 'Habilitar').click();
+    t('combos: Habilitar lo vuelve a publicar', await until(async () => (await (await fetch(B + '/api/catalogo')).json()).combos.some((c) => c.nombre === nomC2)));
+    [...filaT(nomC2).querySelectorAll('button')].find((x) => x.textContent === 'Eliminar').click();
+    t('combos: Eliminar pide confirmación antes de borrar', await until(() => /¿Eliminar este combo\?/.test(filaT(nomC2).textContent)) && !!(await combosBD(nomC2)));
+    [...filaT(nomC2).querySelectorAll('button')].find((x) => x.textContent === 'No').click();
+    t('combos: "No" cancela la eliminación', await until(() => !/¿Eliminar este combo\?/.test(filaT(nomC2).textContent)) && !!(await combosBD(nomC2)));
+    [...filaT(nomC2).querySelectorAll('button')].find((x) => x.textContent === 'Eliminar').click();
+    [...(await until(() => filaT(nomC2) && [...filaT(nomC2).querySelectorAll('button')].some((x) => x.textContent === 'Sí, eliminar') && filaT(nomC2)) || filaT(nomC2)).querySelectorAll('button')].find((x) => x.textContent === 'Sí, eliminar').click();
+    t('combos: confirmar elimina el combo de la lista y de la base', await until(async () => !(await combosBD(nomC2))) && await until(() => !filaT(nomC2)) && limpio(w));
+
+    /* ---------- ADMIN: pedidos a proveedor (Sprint 7) ---------- */
     pest(w, 'Dashboard').click();
     const logoR = await fetch(B + '/logo.png'); const logoFav = await fetch(B + '/favicon.png');
     t('logotipo: header con imagen, login con logo grande y archivos servidos como PNG', !!$('header .marca img') && $('header .marca img').getAttribute('src') === 'logo-96.png' && logoR.status === 200 && /image\/png/.test(logoR.headers.get('content-type')) && logoFav.status === 200 && !!w.document.querySelector('link[rel=icon]'));
-    t('dashboard: muestra "Pedidos a proveedor por recibir"', await until(() => /Pedidos a proveedor por recibir/.test($('#staff').textContent)));
+    t('dashboard: sin las tarjetas sueltas, sin los textos explicativos y con gráficas animadas (línea y dona) y estatus en tarjetas', await until(() => !/Pedidos a proveedor por recibir|Entregas pendientes hoy|Solicitudes por aprobar|Gastos de hoy \(compras\)/.test($('#staff').textContent) && !/Ingresos totales = ventas|Compras a proveedores: PP|Por combo:/.test($('#staff').textContent) && $('#staff svg.grafica') && $('#staff [data-estatus] .kp .card') && /Ganancias del día/.test($('#staff').textContent)));
+    { let imp = 0; w.print = () => { imp++; };
+      await until(() => $('[data-imprimir-ganancias]'));
+      t('Ganancias del día: botón “Imprimir comprobante” arma el comprobante con ventas, compras y ganancia', (() => { $('[data-imprimir-ganancias]').click(); const c = w.document.getElementById('ticket-print'); return imp === 1 && c && /Comprobante de ganancias del día/.test(c.textContent) && /Ventas de hoy/.test(c.textContent) && /Compras a proveedores/.test(c.textContent) && /GANANCIA TOTAL/.test(c.textContent) && w.document.body.classList.contains('print-ticket'); })()); }
+    t('iniciar sesión y crear cuenta son formularios con botón de envío (se envían con Enter)', ['#f-login', '#f-reg'].every((id) => { const f = w.document.querySelector(id); const b = f && f.querySelector('button[type=submit]'); return !!b; }));
     const harinaId = (await db.query("SELECT id FROM insumos WHERE nombre='Harina'")).rows[0].id;
     const stockH = async () => Number((await db.query('SELECT stock FROM insumos WHERE id=$1', [harinaId])).rows[0].stock);
     const sub = (txt) => [...w.document.querySelectorAll('#staff .seg button')].find((b) => b.textContent === txt && b.dataset.s);
     const bp = (txt) => [...w.document.querySelectorAll('#staff button')].find((b) => b.textContent.trim() === txt);
     pest(w, 'Pedidos a proveedor').click();
-    t('pedidos a proveedor: 3 sub-pestañas y abre en "Pedidos enviados"', await until(() => ['Pedidos enviados', 'Nuevo pedido', 'Proveedores'].every((n) => sub(n))) && sub('Pedidos enviados').classList.contains('on') && limpio(w));
+    t('pedidos a proveedor: 3 sub-pestañas y abre en "Pedidos y solicitudes"', await until(() => ['Pedidos y solicitudes', 'Nuevo pedido', 'Proveedores'].every((n) => sub(n))) && sub('Pedidos y solicitudes').classList.contains('on') && limpio(w));
     sub('Proveedores').click();
     await until(() => bp('+ Agregar proveedor')); bp('+ Agregar proveedor').click();
     let pf = await until(() => $('#staff form'));
     const NP = 'UI7 Proveedor ' + R;
-    t('proveedores: el formulario lista los insumos como casillas', pf.querySelectorAll('.lista-insumos input[type=checkbox]').length >= 10);
+    t('proveedores: el formulario lista los insumos como casillas', pf.querySelectorAll('.lista-insumos input[type=checkbox]').length >= 8);
     const campos7 = pf.querySelectorAll('input:not([type=checkbox])'); cambiar(w, campos7[0], NP); cambiar(w, campos7[1], 'correo-malo');
     enviarForm(w, pf);
     t('proveedores: un correo inválido muestra el error y no guarda nada', await until(() => /correo válido/i.test($('#staff .errbox').textContent)) && (await db.query('SELECT 1 FROM proveedores WHERE nombre=$1', [NP])).rows.length === 0);
-    cambiar(w, campos7[1], `ventas${R}@ui7.test`); enviarForm(w, pf);
-    t('proveedores: se agrega y aparece en la tabla', await until(() => [...w.document.querySelectorAll('#staff tbody tr')].some((r) => r.textContent.includes(NP) && r.textContent.includes('Cualquier insumo'))) && limpio(w));
+    cambiar(w, campos7[1], `ventas${R}@ui7.test`);
+    // Precio por kilo/litro: Harina $22/kg (= 0.022 por gramo) y Té chai $500/kg
+    const marcarIns = (id, precio) => { const k = pf.querySelector(`.lista-insumos input[type=checkbox][value="${id}"]`); k.checked = true; k.dispatchEvent(new w.Event('change')); cambiar(w, pf.querySelector(`input[data-costo="${id}"]`), precio); };
+    t('proveedores: el precio de cada insumo se pide por kilo o litro', /por kg/.test(pf.querySelector(`input[data-costo="${harinaId}"]`).placeholder) && /por L/.test(pf.querySelector(`input[data-costo="${(await db.query("SELECT id FROM insumos WHERE nombre='Leche'")).rows[0].id}"]`).placeholder));
+    marcarIns(harinaId, '22'); marcarIns((await db.query("SELECT id FROM insumos WHERE nombre='Té chai'")).rows[0].id, '500');
+    enviarForm(w, pf);
+    t('proveedores: se agrega y aparece en la tabla', await until(() => [...w.document.querySelectorAll('#staff tbody tr')].some((r) => r.textContent.includes(NP) && r.textContent.includes('Harina') && /\$22\.00\/kg/.test(r.textContent))) && Number((await db.query('SELECT pi.precio_unitario p FROM proveedor_insumos pi JOIN proveedores v ON v.id=pi.proveedor_id WHERE v.nombre=$1 AND pi.insumo_id=$2', [NP, harinaId])).rows[0].p) === 0.022 && (true) && limpio(w));
+    // ---- nuevo pedido: se suma "al recibir"
     sub('Nuevo pedido').click();
     await until(() => $('#staff select[aria-label=Proveedor]'));
     const pvSel = $('#staff select[aria-label=Proveedor]'); cambiar(w, pvSel, String((await db.query('SELECT id FROM proveedores WHERE nombre=$1', [NP])).rows[0].id));
@@ -284,6 +360,7 @@ const cambiar = (w, el, valor) => { el.value = valor; el.dispatchEvent(new w.Eve
     const stock0 = await stockH();
     let lin = $('#staff .lp'); cambiar(w, lin.querySelector('select'), String(harinaId)); cambiar(w, lin.querySelector('input'), '150');
     t('nuevo pedido: al elegir el insumo muestra su unidad', lin.querySelector('.u').textContent === 'g');
+    t('nuevo pedido: no pide ni sugiere precio; el sistema calcula la cotización (150 g × $22/kg = $3.30)', !$('#staff [data-precio]') && !$('#staff input[aria-label*=Precio]') && /3\.30/.test($('#staff [data-importe]').textContent) && /Cotización: \$3\.30/.test($('#staff [data-cotizacion]').textContent) && /gramos/.test(lin.querySelector('input').placeholder));
     t('nuevo pedido: el formulario ya no pide fecha ni cuándo sumar al stock', !$('#staff input[name=suma]') && !$('#staff input[type=date]') && !/Cuándo se suma|Para cuándo/.test($('#staff').textContent));
     enviarForm(w, $('#staff form'));
     t('nuevo pedido: confirma el envío del correo y suma el stock de inmediato', await until(() => /Pedido PP-\d{4} enviado/.test($('#staff').textContent) && /correo a UI7 Proveedor/.test($('#staff').textContent)) && /ya se sumó al inventario/i.test($('#staff').textContent) && (await stockH()) === stock0 + 150 && limpio(w));
@@ -297,27 +374,30 @@ const cambiar = (w, el, valor) => { el.value = valor; el.dispatchEvent(new w.Eve
     t('recibir: pide confirmación y avisa que el stock ya estaba sumado', await until(() => bp('Sí, ya llegó')) && /ya se había sumado/.test($('#staff').textContent) && (await stockH()) === stock0 + 150);
     bp('Sí, ya llegó').click();
     t('recibir: la fila cambia a Recibido y el stock NO se suma otra vez', await until(async () => (await stockH()) === stock0 + 150 && /Recibido/.test(filaPP().textContent) && /Sumado/.test(filaPP().textContent)) && limpio(w));
+    // ---- nuevo pedido: se suma "al enviar" (opción por defecto) + sugerencias
     sub('Nuevo pedido').click(); await until(() => $('#staff select[aria-label=Proveedor]'));
     cambiar(w, $('#staff select[aria-label=Proveedor]'), String((await db.query('SELECT id FROM proveedores WHERE nombre=$1', [NP])).rows[0].id));
     bp('Agregar lo que está en reorden').click();
     t('sugerencias: agrega los insumos en reorden con su cantidad sugerida', await until(() => [...w.document.querySelectorAll('#staff .lp')].some((l) => { const s = l.querySelector('select'); return s.selectedOptions[0] && /Té chai/.test(s.selectedOptions[0].textContent) && Number(l.querySelector('input').value) > 0; })));
     const stock1 = await stockH(); const lps = [...w.document.querySelectorAll('#staff .lp')];
-    lps.forEach((l) => l.remove());
+    lps.forEach((l) => l.remove()); // no se envía el Té chai: otras pruebas necesitan que siga en reorden
     bp('+ Agregar insumo').click(); const nl = [...w.document.querySelectorAll('#staff .lp')].pop(); cambiar(w, nl.querySelector('select'), String(harinaId)); cambiar(w, nl.querySelector('input'), '75');
     bp('+ Agregar insumo').click(); const dup = [...w.document.querySelectorAll('#staff .lp')].pop(); cambiar(w, dup.querySelector('select'), String(harinaId)); cambiar(w, dup.querySelector('input'), '5');
     enviarForm(w, $('#staff form'));
     t('nuevo pedido: un insumo repetido se avisa y no se envía', await until(() => /repetido/.test($('#staff .errbox').textContent)) && (await stockH()) === stock1);
     dup.remove(); enviarForm(w, $('#staff form'));
     t('nuevo pedido: al enviar, el stock sube de inmediato', await until(async () => /ya se sumó al inventario/i.test($('#staff').textContent) && (await stockH()) === stock1 + 75));
+    // ---- cancelar un pedido pendiente (el formulario ya no lo crea; se prepara por API como pedido "al recibir")
     const tokA = (await (await fetch(B + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ correo: 'admin@encombo.test', password: clave }) })).json()).token;
     const provNP = (await db.query('SELECT id FROM proveedores WHERE nombre=$1', [NP])).rows[0].id;
     await fetch(B + '/api/pedidos-proveedor', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tokA }, body: JSON.stringify({ proveedor_id: provNP, suma_stock_en: 'recepcion', items: [{ insumo_id: harinaId, cantidad: 10 }] }) });
-    sub('Pedidos enviados').click();
+    sub('Pedidos y solicitudes').click();
     await until(() => [...w.document.querySelectorAll('#staff tbody tr')].some((r) => /Falta sumar/.test(r.textContent) && r.textContent.includes(NP)));
     [...[...w.document.querySelectorAll('#staff tbody tr')].find((r) => /Falta sumar/.test(r.textContent)).querySelectorAll('button')].find((b) => b.textContent === 'Cancelar').click();
     await until(() => bp('Sí, cancelar pedido')); bp('Sí, cancelar pedido').click();
     t('cancelar: queda Cancelado y se avisa al proveedor', await until(() => /cancelado y proveedor avisado/.test($('#staff').textContent)) && (await db.query("SELECT 1 FROM notificaciones WHERE plantilla='cancelacion' AND destinatario LIKE $1", [`ventas${R}@ui7.test`])).rows.length === 1);
     t('cancelar: los pedidos con stock ya sumado no ofrecen "Cancelar"', [...w.document.querySelectorAll('#staff tbody tr')].filter((r) => /Sumado/.test(r.textContent)).every((r) => ![...r.querySelectorAll('button')].some((b) => b.textContent === 'Cancelar')));
+    // ---- eliminar proveedores
     sub('Proveedores').click(); await until(() => bp('+ Agregar proveedor'));
     [...[...w.document.querySelectorAll('#staff tbody tr')].find((r) => r.textContent.includes(NP)).querySelectorAll('button')].find((b) => b.textContent === 'Eliminar').click();
     await until(() => bp('Sí, eliminar')); bp('Sí, eliminar').click();
@@ -333,6 +413,7 @@ const cambiar = (w, el, valor) => { el.value = valor; el.dispatchEvent(new w.Eve
     await until(() => bp('Sí, eliminar')); bp('Sí, eliminar').click();
     t('eliminar proveedor nuevo: se borra de verdad', await until(() => /se eliminó/.test($('#staff').textContent)) && (await db.query("SELECT 1 FROM proveedores WHERE nombre LIKE 'UI7 Borrable%'")).rows.length === 0 && limpio(w));
     t('pedidos a proveedor: sin errores de JavaScript en toda la sección', errores.length === 0, errores.join(' | '));
+    /* ---------- ADMIN: usuarios ---------- */
     pest(w, 'Toma de decisiones').click();
     t('decisiones: la pestaña inserta la aplicación Vue en un marco de la misma página', await until(() => { const m = w.document.querySelector('#staff iframe#marco-decisiones'); return m && m.getAttribute('src') === '/decisiones-vue/' && m.getAttribute('title'); }));
     t('decisiones: la pestaña abre sin errores de JavaScript', errores.length === 0, errores.join(' | '));
@@ -351,18 +432,29 @@ const cambiar = (w, el, valor) => { el.value = valor; el.dispatchEvent(new w.Eve
     botonF(`ui6staff${R}`, 'Restablecer contraseña').click();
     form = $('#staff form'); form.querySelector('input').value = 'Restablecida-UI6-1'; enviarForm(w, form);
     t('usuarios: restablecer contraseña (la anterior deja de servir)', await until(() => /restablecida/.test($('#staff .okmsg').textContent)) && await loginApi(`ui6staff${R}@prueba.test`, 'Restablecida-UI6-1') === 200 && await loginApi(`ui6staff${R}@prueba.test`, 'Temporal-UI6-99') === 401);
-    botonF(`ui6staff${R}`, 'Dar de baja').click(); [...w.document.querySelectorAll('#staff button')].find((b) => b.textContent === 'Sí, dar de baja').click();
-    t('usuarios: dar de baja (ya no puede entrar)', await until(() => /Inactivo/.test(filaT(`ui6staff${R}`).textContent)) && await loginApi(`ui6staff${R}@prueba.test`, 'Restablecida-UI6-1') === 401);
-    botonF('admin@encombo.test', 'Dar de baja').click(); [...w.document.querySelectorAll('#staff button')].find((b) => b.textContent === 'Sí, dar de baja').click();
-    t('usuarios: no se puede dar de baja al único administrador', await until(() => /sin un administrador activo/.test($('#staff').textContent)));
+    t('usuarios: ya no existe el botón "Dar de baja"', ![...w.document.querySelectorAll('#staff button')].some((b) => b.textContent === 'Dar de baja'));
+    t('usuarios: "Editar correo" solo aparece en cocina y almacén (no en admin ni clientes)', [...w.document.querySelectorAll('#staff tbody tr')].every((tr) => { const rol = tr.querySelector('select') ? tr.querySelector('select').value : 'cliente'; return !!tr.querySelector('[data-editar-correo]') === (rol === 'cocina' || rol === 'almacen'); }));
+    botonF(`ui6staff${R}`, 'Editar correo').click();
+    { const fc = await until(() => $('#staff form')); cambiar(w, fc.querySelector('input[type=email]'), `ui6staff${R}-nuevo@prueba.test`); enviarForm(w, fc); }
+    t('usuarios: el admin cambia el correo de una cuenta de almacén (el viejo deja de servir)', await until(async () => (await db.query('SELECT 1 FROM usuarios WHERE correo=$1', [`ui6staff${R}-nuevo@prueba.test`])).rows.length === 1) && await loginApi(`ui6staff${R}-nuevo@prueba.test`, 'Restablecida-UI6-1') === 200 && await loginApi(`ui6staff${R}@prueba.test`, 'Restablecida-UI6-1') === 401);
     const chkCli = w.document.querySelector('#staff .chk input'); chkCli.checked = true; chkCli.dispatchEvent(new w.Event('change'));
     t('usuarios: "ver también clientes" los muestra', /ui\d+@prueba\.test/.test($('#staff').textContent));
+    t('usuarios: a los clientes no se les ofrece cambiar de rol ni restablecer contraseña', [...w.document.querySelectorAll('#staff tbody tr')].filter((tr) => /Cliente/.test(tr.children[2].textContent) && !tr.querySelector('select')).length > 0 && [...w.document.querySelectorAll('#staff tbody tr')].filter((tr) => !tr.querySelector('select')).every((tr) => !/Restablecer contraseña/.test(tr.textContent)) && [...w.document.querySelectorAll('#staff tbody tr select')].every((s2) => ![...s2.options].some((o) => o.value === 'cliente')));
+    t('usuarios: solo cocina y almacén tienen botón Eliminar (admin y clientes no)', [...w.document.querySelectorAll('#staff tbody tr')].every((tr) => { const rol = tr.querySelector('select') ? tr.querySelector('select').value : 'cliente'; return /Eliminar/.test(tr.textContent) === (rol === 'cocina' || rol === 'almacen'); }));
+    botonF(`ui6staff${R}`, 'Eliminar').click(); [...w.document.querySelectorAll('#staff button')].find((b) => b.textContent === 'Sí, eliminar cuenta').click();
+    t('usuarios: eliminar una cuenta de almacén la borra de la base', await until(async () => (await db.query('SELECT 1 FROM usuarios WHERE correo=$1', [`ui6staff${R}-nuevo@prueba.test`])).rows.length === 0));
+    w.document.querySelector('#btn-cuenta').click();
+    t('mi cuenta (admin): pantalla aparte con correo y contraseña, sin nombre ni tarjetas ni eliminar', await until(() => !w.document.querySelector('#cuenta').hidden && w.document.querySelector('#staff').hidden && w.document.querySelector('#cuenta form[data-form=datos]') && w.document.querySelector('#cuenta form[data-form=password]'))
+      && !w.document.querySelector('#cuenta input[name=nombre]') && !w.document.querySelector('[data-agregar-tarjeta]') && !w.document.querySelector('[data-eliminar-cuenta]') && /Volver al panel/.test(w.document.querySelector('[data-volver-cuenta]').textContent));
+    w.document.querySelector('[data-volver-cuenta]').click();
+    t('mi cuenta (admin): "Volver al panel" regresa al panel', await until(() => w.document.querySelector('#cuenta').hidden && !w.document.querySelector('#staff').hidden));
 
-    const rc = await (await fetch(B + '/api/auth/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nombre: 'Cuenta UI6', correo: `ui6cta${R}@prueba.test`, password: 'secreta123' }) })).json();
+    /* ---------- MI CUENTA (cambio de contraseña) ---------- */
+    const rc = await (await fetch(B + '/api/auth/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acepta_privacidad: true, nombre: 'Cuenta UI6', correo: `ui6cta${R}@prueba.test`, password: 'secreta123' }) })).json();
     const wcta = (await abrir(B + '/', { t: rc.token, u: JSON.stringify(rc.usuario) })).window;
     await until(() => !wcta.document.querySelector('#btn-cuenta').hidden);
     wcta.document.querySelector('#btn-cuenta').click();
-    const fc = () => wcta.document.querySelector('#cuenta form'), setF = (n, v) => { fc().elements[n].value = v; };
+    const fc = () => wcta.document.querySelector('#cuenta form[data-form=password]'), setF = (n, v) => { fc().elements[n].value = v; };
     t('mi cuenta: el botón abre el formulario de cambio de contraseña', await until(() => !wcta.document.querySelector('#cuenta').hidden && fc()));
     setF('actual', 'secreta123'); setF('nueva', 'nueva-clave-1'); setF('repetir', 'otra-distinta-9'); enviarForm(wcta, fc());
     t('mi cuenta: si la confirmación no coincide, lo dice', await until(() => /no coinciden/.test(wcta.document.querySelector('#cuenta').textContent)));
@@ -375,6 +467,7 @@ const cambiar = (w, el, valor) => { el.value = valor; el.dispatchEvent(new w.Eve
     t('…la sesión actual se renueva (sigue dentro) y la anterior queda cerrada', !!tokNuevo && tokNuevo !== rc.token && meNuevo === 200 && meViejo === 401, `nuevo=${meNuevo} viejo=${meViejo} distinto=${tokNuevo !== rc.token}`);
     t('…y entra con la contraseña nueva', await loginApi(`ui6cta${R}@prueba.test`, 'nueva-clave-1') === 200 && await loginApi(`ui6cta${R}@prueba.test`, 'secreta123') === 401);
 
+    /* ---------- COCINA ---------- */
     const presId = (await db.query('SELECT presentacion_id FROM pedidos WHERE cliente_id=$1 LIMIT 1', [uid])).rows[0].presentacion_id;
     const o2 = (await db.query("INSERT INTO pedidos(cliente_id,presentacion_id,fecha_entrega,hora_entrega,total,estatus) VALUES($1,$2,$3,'09:00',10,'Pendiente') RETURNING id", [uid, presId, fecha])).rows[0].id;
     dom = await abrir(B + '/'); w = dom.window; $ = (s) => w.document.querySelector(s);
@@ -390,16 +483,18 @@ const cambiar = (w, el, valor) => { el.value = valor; el.dispatchEvent(new w.Eve
     t('la dedicatoria se ve destacada y como TEXTO (sin ejecutar HTML)', tarj(0, 1).querySelector('.ded').textContent.includes('<img src=x') && !w.document.querySelector('#staff img') && !w.__pwned);
     tarj(0, 1).click();
     t('al tocar un pedido aparece su ficha técnica con ingredientes', await until(() => /Ficha técnica/.test($('#staff .ficha').textContent) && /Ingredientes/.test($('#staff .ficha').textContent) && /Harina/.test($('#staff .ficha').textContent)));
+    t('la ficha separa los ingredientes por producto (un bloque por cada producto con su receta)', (() => { const bl = [...w.document.querySelectorAll('#staff .ficha .prodrec')]; return bl.length >= 2 && bl.every((x) => /^\d+ × /.test(x.querySelector('h4').textContent) && x.querySelectorAll('.ln').length >= 1) && /Ingredientes por producto/.test($('#staff .ficha').textContent); })());
     boton(tarj(0, 1), 'Iniciar').click();
     t('"Iniciar": el pedido pasa a En preparación y el cliente queda avisado por correo', await until(() => cols()[1].querySelectorAll('.oc').length === 1) && (await db.query('SELECT estatus FROM pedidos WHERE id=$1', [ordenCli.id])).rows[0].estatus === 'En preparación' && (await db.query("SELECT count(*)::int n FROM notificaciones WHERE pedido_id=$1 AND plantilla='En preparación'", [ordenCli.id])).rows[0].n === 1);
     boton(tarj(1, 0), 'Marcar listo').click();
     t('"Marcar listo": pasa a Listo para entrega', await until(() => cols()[2].querySelectorAll('.oc').length === 1) && (await db.query('SELECT estatus FROM pedidos WHERE id=$1', [ordenCli.id])).rows[0].estatus === 'Listo para entrega');
     t('el tablero muestra el contador de cada columna', /Pendiente \(1\)/.test(cols()[0].textContent) && /Listo para entrega \(1\)/.test(cols()[2].textContent));
     boton(tarj(0, 0), 'Iniciar').click(); await until(() => cols()[1].querySelectorAll('.oc').length === 1);
-    await db.query("UPDATE pedidos SET estatus='Entregado' WHERE id=$1", [o2]);
+    await db.query("UPDATE pedidos SET estatus='Entregado' WHERE id=$1", [o2]); // otra persona lo entregó mientras esta pantalla seguía abierta
     boton(tarj(1, 0), 'Marcar listo').click();
     t('pantalla desactualizada: avisa con claridad y se pone al día', await until(() => /ya no puede cambiar/.test($('#staff .errbox').textContent)) && await until(() => cols()[3].querySelectorAll('.oc').length === 1));
 
+    /* ---------- CLIENTE: seguimiento que se actualiza solo ---------- */
     const wc = (await abrir(B + '/', { t: token, u: usr })).window;
     await until(() => !wc.document.querySelector('#nav').hidden);
     wc.document.querySelector('#nav button[data-tab=mis]').click();
@@ -410,6 +505,132 @@ const cambiar = (w, el, valor) => { el.value = valor; el.dispatchEvent(new w.Eve
     t('el estatus se actualiza solo en pantalla (sin recargar) y se completa la línea de tiempo', await until(() => { const c = tarjCli(); return c && c.querySelector('.tl').querySelectorAll('.d').length === 4 && /Entregado/.test(c.querySelector('.chip').textContent); }, 5000));
     [...tarjCli().querySelectorAll('button')].find((b) => /Ver comprobante/.test(b.textContent)).click();
     t('el comprobante incluye el seguimiento del pedido', await until(() => /Seguimiento/.test(wc.document.querySelector('#msg').textContent) && wc.document.querySelector('#msg .tl')));
+    /* ---------- SPRINT 11: periodos, solicitudes de Almacén, ticket y aviso de privacidad ---------- */
+    const abrirComo = async (correo) => { const d2 = await abrir(B + '/'); const x = d2.window; await until(() => x.document.querySelectorAll('#cat .item').length >= 1); await entrar(x, correo, clave); await until(() => !x.document.querySelector('#staff').hidden && x.document.querySelector('#staff .seg button')); return x; };
+    const pestDe = (x, txt) => [...x.document.querySelectorAll('#staff > .seg button')].find((b) => b.textContent === txt);
+    const subDe = (x, txt) => [...x.document.querySelectorAll('#staff .seg button')].find((b) => b.textContent === txt && b.dataset.s);
+    const wad = await abrirComo('admin@encombo.test'), $s11 = (q2) => wad.document.querySelector(q2);
+    pestDe(wad, 'Reportes').click();
+    await until(() => $s11('#staff [data-periodo]'));
+    const opcR = [...wad.document.querySelectorAll('#staff [data-periodo] option')].map((o) => o.textContent);
+    t('reportes: el mismo menú de periodo (día, semana, mes, año, 30 días, histórico, elegir fechas)', ['Día (hoy)', 'Semana', 'Mes', 'Año', 'Últimos 30 días', 'Histórico total', 'Elegir fechas…'].every((n) => opcR.includes(n)));
+    const fechasR = () => $s11('#staff [data-fechas]'), menuR = () => $s11('#staff [data-periodo]');
+    const cambiarR = (v) => { menuR().value = v; menuR().dispatchEvent(new wad.Event('change', { bubbles: true })); };
+    t('reportes: el calendario NO se ve hasta elegir "Elegir fechas…" (atributo hidden y CSS que lo respeta)', fechasR().hidden === true && /\[hidden\]\s*\{\s*display:\s*none\s*!important/.test(require('fs').readFileSync(require('path').join(__dirname, '../public/styles.css'), 'utf8')));
+    cambiarR('rango');
+    t('reportes: al elegir "Elegir fechas…" aparece el calendario', fechasR().hidden === false && $s11('#staff [data-desde]').type === 'date');
+    cambiarR('mes');
+    t('reportes: al volver a otro periodo el calendario se oculta de nuevo', fechasR().hidden === true && await until(() => /Ventas por periodo/.test($s11('#staff').textContent)));
+    pestDe(wad, 'Reportes') && $s11('#staff form button.btn:not(.s)');
+    [...wad.document.querySelectorAll('#staff .seg button')].find((b) => b.textContent === 'Pedidos por estatus').click();
+    cambiarR('hoy');
+    t('reportes: el periodo también aplica a "Pedidos por estatus"', await until(() => (wad.__urls || []).some((u) => /reportes\/estatus\?periodo=hoy/.test(u))));
+    [...wad.document.querySelectorAll('#staff .seg button')].find((b) => b.textContent === 'Existencias de inventario').click();
+    t('reportes: Existencias (foto del inventario) no usa periodo y oculta el menú', await until(() => menuR().closest('div.noprint').hidden === true));
+    // Almacén: solicitud → administrador aprueba
+    await db.query("INSERT INTO proveedores(nombre,correo) VALUES('UI7 Prov11','p11@ui7.test')");
+    await db.query("INSERT INTO proveedor_insumos(proveedor_id,insumo_id,precio_unitario) SELECT p.id,$1,0.1 FROM proveedores p WHERE p.nombre='UI7 Prov11'", [harinaId]);   // $100 por kg = $0.10 por gramo
+    const wal = await abrirComo('almacen@encombo.test');
+    pestDe(wal, 'Pedidos a proveedor').click();
+    await until(() => subDe(wal, 'Solicitar reabastecimiento'));
+    t('almacén: en Pedidos a proveedor solo ve "Mis solicitudes" y "Solicitar reabastecimiento" (sin Proveedores)', ['Mis solicitudes', 'Solicitar reabastecimiento'].every((n) => subDe(wal, n)) && !subDe(wal, 'Proveedores'));
+    subDe(wal, 'Solicitar reabastecimiento').click();
+    await until(() => wal.document.querySelector('#staff select[aria-label=Proveedor]'));
+    cambiar(wal, wal.document.querySelector('#staff select[aria-label=Proveedor]'), String((await db.query("SELECT id FROM proveedores WHERE nombre='UI7 Prov11'")).rows[0].id));
+    const lnA = wal.document.querySelector('#staff .lp'); cambiar(wal, lnA.querySelector('select'), String(harinaId)); cambiar(wal, lnA.querySelector('input[aria-label=Cantidad]'), '100');
+    t('solicitud: no muestra campo de precio y la cotización la calcula el sistema (100 g × $100/kg = $10.00)', !wal.document.querySelector('#staff [data-precio]') && await until(() => /Cotización: \$10\.00/.test(wal.document.querySelector('#staff [data-cotizacion]').textContent)));
+    t('solicitud: el botón dice "Enviar solicitud a administración"', /Enviar solicitud a administración/.test(wal.document.querySelector('#staff form button[type=submit]').textContent));
+    enviarForm(wal, wal.document.querySelector('#staff form'));
+    t('solicitud: confirma que quedó pendiente de aprobación', await until(() => /Solicitud PP-\d{4} enviada/.test(wal.document.querySelector('#staff').textContent) && /pendiente de aprobación/.test(wal.document.querySelector('#staff').textContent)));
+    const ppSol = (await db.query("SELECT pp.id,pp.estado,pp.total FROM pedidos_proveedor pp JOIN proveedores p ON p.id=pp.proveedor_id WHERE p.nombre='UI7 Prov11' ORDER BY pp.id DESC LIMIT 1")).rows[0];
+    t('solicitud: en la base queda "solicitado" con su total y sin sumar stock', ppSol.estado === 'solicitado' && Number(ppSol.total) === 10);
+    subDe(wal, 'Mis solicitudes').click();
+    t('almacén: ve su solicitud "Por aprobar" y NO tiene botones de aprobar ni recibir', await until(() => [...wal.document.querySelectorAll('#staff tbody tr')].some((r) => /Por aprobar/.test(r.textContent))) && ![...wal.document.querySelectorAll('#staff button')].some((b) => /Aprobar|Rechazar|Marcar recibido|Cancelar/.test(b.textContent)));
+    pestDe(wad, 'Pedidos a proveedor').click();
+    await until(() => subDe(wad, 'Pedidos y solicitudes'));
+    const bAprobar = () => wad.document.querySelector(`#staff [data-aprobar="${ppSol.id}"]`);
+    t('administrador: ve la solicitud con "Aprobar compra" y "Rechazar"', await until(() => bAprobar()) && !!wad.document.querySelector(`#staff [data-rechazar="${ppSol.id}"]`));
+    bAprobar().click();
+    await until(() => [...wad.document.querySelectorAll('#staff button')].find((b) => b.textContent === 'Sí, aprobar y enviar'));
+    [...wad.document.querySelectorAll('#staff button')].find((b) => b.textContent === 'Sí, aprobar y enviar').click();
+    t('administrador: aprueba y la solicitud pasa a enviada (gasto registrado)', await until(async () => (await db.query('SELECT estado FROM pedidos_proveedor WHERE id=$1', [ppSol.id])).rows[0].estado === 'enviado') && limpio(wad));
+    // Ticket de compra desde cocina
+    const cliT = (await db.query('SELECT id FROM usuarios WHERE id=$1', [uid])).rows[0].id;
+    const pedT = (await db.query(`INSERT INTO pedidos(cliente_id,fecha_entrega,hora_entrega,total,estatus,combo,combo_nombre) VALUES($1,(now() AT TIME ZONE 'America/Mexico_City')::date,'13:00',30,'Pendiente','personalizado','Combo personalizado') RETURNING id`, [cliT])).rows[0].id;
+    await db.query('INSERT INTO pedido_items(pedido_id,producto_id,cantidad,precio_unitario) VALUES($1,(SELECT id FROM productos WHERE nombre=\'Galleta\'),2,15)', [pedT]);
+    const wco = await abrirComo('cocina@encombo.test'); let impresiones = 0; wco.print = () => { impresiones++; };
+    await until(() => wco.document.querySelector(`#staff .oc[aria-label="Pedido ${svc.folio(pedT)}"]`));
+    wco.document.querySelector(`#staff .oc[aria-label="Pedido ${svc.folio(pedT)}"]`).click();
+    await until(() => wco.document.querySelector('[data-ticket]'));
+    t('cocina: la ficha del pedido tiene el botón "Imprimir ticket de compra"', !!wco.document.querySelector('[data-ticket]'));
+    wco.document.querySelector('[data-ticket]').click();
+    t('cocina: el ticket se arma con folio, partidas y total, y se manda a imprimir', await until(() => impresiones === 1 && wco.document.getElementById('ticket-print') && new RegExp(svc.folio(pedT)).test(wco.document.getElementById('ticket-print').textContent) && /2 × Galleta/.test(wco.document.getElementById('ticket-print').textContent) && /TOTAL/.test(wco.document.getElementById('ticket-print').textContent)) && wco.document.body.classList.contains('print-ticket'));
+    wco.dispatchEvent(new wco.Event('afterprint'));
+    t('cocina: al terminar de imprimir se vuelve a la pantalla normal', await until(() => !wco.document.body.classList.contains('print-ticket')));
+    pestDe(wad, 'Tablero de pedidos').click();
+    await until(() => wad.document.querySelector('#staff .kb'));
+    t('administrador: también tiene el tablero de pedidos (y su opción de ticket)', !!wad.document.querySelector('#staff .kb'));
+    // Aviso de privacidad para cuentas existentes
+    const rp = await (await fetch(B + '/api/auth/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acepta_privacidad: true, nombre: 'Cuenta UI6 Priv', correo: `ui6priv${R}@prueba.test`, password: 'secreta123' }) })).json();
+    await db.query('UPDATE usuarios SET privacidad_version=NULL, privacidad_aceptada_en=NULL WHERE id=$1', [rp.usuario.id]);
+    const lg = await (await fetch(B + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ correo: `ui6priv${R}@prueba.test`, password: 'secreta123' }) })).json();
+    const wp = (await abrir(B + '/', { t: lg.token, u: JSON.stringify(lg.usuario) })).window;
+    t('cuenta sin aceptar: aparece la ventana del Aviso de privacidad con enlace al texto completo', await until(() => wp.document.getElementById('privacidad-modal') && wp.document.querySelector('#privacidad-modal a[href="privacidad.html"]')));
+    wp.document.querySelector('[data-aceptar-privacidad]').click();
+    t('no se puede continuar sin marcar la casilla', await until(() => /Marca la casilla/.test(wp.document.getElementById('privacidad-modal').textContent)) && !!wp.document.getElementById('privacidad-modal'));
+    wp.document.getElementById('acepto-priv').checked = true; wp.document.querySelector('[data-aceptar-privacidad]').click();
+    t('al aceptar: se guarda, se cierra la ventana y queda registrada la versión', await until(() => !wp.document.getElementById('privacidad-modal')) && (await db.query('SELECT privacidad_version FROM usuarios WHERE id=$1', [rp.usuario.id])).rows[0].privacidad_version === require('../src/services/privacidad').VERSION);
+    /* ---------- Costo por proveedor, Mi cuenta (ARCO) y tarjetas guardadas ---------- */
+    pestDe(wad, 'Pedidos a proveedor').click(); await until(() => subDe(wad, 'Proveedores')); subDe(wad, 'Proveedores').click();
+    const bpA = (x) => [...wad.document.querySelectorAll('#staff button')].find((b) => b.textContent === x);
+    await until(() => bpA('+ Agregar proveedor')); bpA('+ Agregar proveedor').click();
+    const pfA = await until(() => wad.document.querySelector('#staff form'));
+    const ck1 = pfA.querySelector('.ins-prov input[type=checkbox]'), pu1 = pfA.querySelector('.ins-prov input.costo-prov');
+    t('proveedor: cada insumo tiene su casilla de costo unitario, bloqueada hasta marcarlo', !!ck1 && !!pu1 && pu1.disabled === true);
+    ck1.checked = true; ck1.dispatchEvent(new wad.Event('change', { bubbles: true }));
+    t('proveedor: al marcar el insumo se activa el precio (vacío: lo da el proveedor, no se sugiere)', pu1.disabled === false && pu1.value === '');
+    const NP2 = 'UI7 Costo ' + R; const cA = pfA.querySelectorAll('input:not([type=checkbox]):not(.costo-prov)');
+    cambiar(wad, cA[0], NP2); cambiar(wad, cA[1], `costo${R}@ui7.test`); cambiar(wad, pu1, '');
+    enviarForm(wad, pfA);
+    t('proveedor: sin precio unitario no se guarda y lo pide', await until(() => /precio unitario/i.test(wad.document.querySelector('#staff .errbox').textContent)) && (await db.query('SELECT 1 FROM proveedores WHERE nombre=$1', [NP2])).rows.length === 0);
+    cambiar(wad, pu1, '31'); enviarForm(wad, pfA);
+    t('proveedor: con su costo unitario se guarda y la tabla lo muestra', await until(() => [...wad.document.querySelectorAll('#staff tbody tr')].some((r) => r.textContent.includes(NP2) && /\$31\.00\/kg/.test(r.textContent))));
+    // Mi cuenta de un cliente
+    const rcA = await (await fetch(B + '/api/auth/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acepta_privacidad: true, nombre: 'Cuenta UI6 Arco', correo: `ui6arco${R}@prueba.test`, password: 'secreta123' }) })).json();
+    const wcl = (await abrir(B + '/', { t: rcA.token, u: JSON.stringify(rcA.usuario) })).window, $cl = (q2) => wcl.document.querySelector(q2);
+    await until(() => !$cl('#btn-cuenta').hidden); $cl('#btn-cuenta').click();
+    t('mi cuenta: tiene datos, contraseña, tarjetas y privacidad (derechos ARCO)', await until(() => $cl('#cuenta form[data-form=datos]') && $cl('#cuenta form[data-form=password]') && $cl('[data-agregar-tarjeta]') && $cl('[data-eliminar-cuenta]') && /Aviso de privacidad/.test($cl('#cuenta').textContent)));
+    t('mi cuenta (cliente): es una pantalla aparte y ofrece volver a hacer un nuevo pedido', $cl('#cuenta').hidden === false && $cl('#nav').hidden === true && $cl('#armar').hidden === true && $cl('#mis').hidden === true && /Volver a hacer un nuevo pedido/.test($cl('[data-volver-cuenta]').textContent));
+    const fdA = $cl('#cuenta form[data-form=datos]');
+    cambiar(wcl, fdA.elements.nombre, 'Nombre Cambiado'); enviarForm(wcl, fdA);
+    t('mi cuenta: modifica el nombre y se refleja en la sesión', await until(() => /Datos actualizados/.test($cl('#cuenta').textContent) && /Nombre Cambiado/.test($cl('#who').textContent)) && (await db.query('SELECT nombre FROM usuarios WHERE id=$1', [rcA.usuario.id])).rows[0].nombre === 'Nombre Cambiado');
+    cambiar(wcl, fdA.elements.correo, `ui6nuevo${R}@prueba.test`); enviarForm(wcl, fdA);
+    t('mi cuenta: cambiar el correo sin contraseña lo impide', await until(() => /contraseña actual/.test($cl('#cuenta .err').textContent)));
+    cambiar(wcl, fdA.elements.password, 'secreta123'); enviarForm(wcl, fdA);
+    t('mi cuenta: cambia el correo con la contraseña y la sesión sigue abierta', await until(() => /Datos actualizados/.test($cl('#cuenta').textContent) && $cl('#auth').hidden === true) && (await db.query('SELECT correo FROM usuarios WHERE id=$1', [rcA.usuario.id])).rows[0].correo === `ui6nuevo${R}@prueba.test`);
+    $cl('[data-agregar-tarjeta]').click();
+    const ftA = await until(() => $cl('#cuenta form[data-form=tarjeta]'));
+    cambiar(wcl, ftA.elements.titular, 'Cuenta Arco'); cambiar(wcl, ftA.elements.numero, '4242 4242 4242 4242'); cambiar(wcl, ftA.elements.vence, '12/39'); cambiar(wcl, ftA.elements.cvv, '123'); enviarForm(wcl, ftA);
+    t('mi cuenta: guarda una tarjeta y la lista como "Visa •••• 4242" (sin número completo)', await until(() => /Visa •••• 4242/.test($cl('[data-tarjetas]').textContent)) && !/4242 4242/.test($cl('#cuenta').textContent));
+    // La pantalla de pago ofrece la tarjeta guardada y solo pide el CVV
+    const tokC = (await (await fetch(B + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ correo: `ui6nuevo${R}@prueba.test`, password: 'secreta123' }) })).json());
+    const lejos2 = (() => { const d = new Date(); d.setDate(d.getDate() + 5); return d.toISOString().slice(0, 10); })();
+    const gal2 = (await db.query("SELECT id FROM productos WHERE nombre='Galleta'")).rows[0].id;
+    const ckA = await (await fetch(B + '/api/pedidos/checkout', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tokC.token }, body: JSON.stringify({ combo: 'personalizado', items: [{ producto_id: gal2, cantidad: 1 }], fecha: lejos2, hora: '12:00', direccion: { cp: '91190', colonia: 'Las Flores', calle: 'Calle UI', num_ext: '1' } }) })).json();
+    const wpg = (await abrir(B + '/pago-simulado.html?checkout=' + ckA.checkout_id, { t: tokC.token, u: JSON.stringify(tokC.usuario) })).window, dpg = wpg.document;
+    t('pago: ofrece la tarjeta guardada y oculta número y vencimiento (solo pide el CVV)', await until(() => !dpg.querySelector('#bloque-guardada').hidden && dpg.querySelector('#guardada').value !== '') && dpg.querySelector('#bloque-nueva').hidden === true && dpg.querySelector('#bloque-vence').hidden === true && dpg.querySelector('#bloque-guardar').hidden === true && !dpg.querySelector('#cvv').closest('label').hidden);
+    dpg.querySelector('#guardada').value = ''; dpg.querySelector('#guardada').dispatchEvent(new wpg.Event('change', { bubbles: true }));
+    t('pago: "Usar otra tarjeta" vuelve a mostrar el formulario completo y la opción de guardarla', dpg.querySelector('#bloque-nueva').hidden === false && dpg.querySelector('#bloque-guardar').hidden === false);
+    // Eliminar tarjeta y cuenta
+    $cl('[data-quitar-tarjeta]').click();
+    t('mi cuenta: elimina la tarjeta guardada', await until(() => /Todavía no tienes tarjetas guardadas/.test($cl('[data-tarjetas]').textContent)));
+    await db.query("UPDATE pedidos SET estatus='Entregado' WHERE cliente_id=$1", [rcA.usuario.id]);
+    $cl('[data-eliminar-cuenta]').click();
+    const feA = await until(() => $cl('#cuenta form[data-form=eliminar]'));
+    cambiar(wcl, feA.elements.password, 'mala'); enviarForm(wcl, feA);
+    t('mi cuenta: eliminar pide la contraseña y rechaza una equivocada', await until(() => /contraseña no es correcta/.test(feA.querySelector('.err').textContent)) && (await db.query('SELECT activo FROM usuarios WHERE id=$1', [rcA.usuario.id])).rows[0].activo === true);
+    cambiar(wcl, feA.elements.password, 'secreta123'); enviarForm(wcl, feA);
+    t('mi cuenta: eliminar la cuenta cierra la sesión y anonimiza a la persona', await until(async () => (await db.query('SELECT nombre,activo FROM usuarios WHERE id=$1', [rcA.usuario.id])).rows[0].activo === false) && (await db.query('SELECT nombre FROM usuarios WHERE id=$1', [rcA.usuario.id])).rows[0].nombre === 'Cuenta eliminada' && await until(() => !$cl('#auth').hidden));
     t('sin errores de JavaScript en todo el recorrido', errores.length === 0, errores.join(' || '));
   } catch (e) { fail++; console.log('FAIL error inesperado', e); }
   finally {

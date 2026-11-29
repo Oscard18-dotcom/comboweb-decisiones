@@ -20,18 +20,18 @@ async function pedir(metodo, url, cuerpo) {
 }
 
 export const api = {
-  casos: () => pedir('GET', '/api/decisiones/casos'),
+  casos: (periodo) => pedir('GET', '/api/decisiones/casos?periodo=' + encodeURIComponent(periodo)),
   evaluar: (m) => pedir('POST', '/api/decisiones/evaluar', m),
   registrar: (c) => pedir('POST', '/api/decisiones', c),
   decisiones: () => pedir('GET', '/api/decisiones'),
   situacion: (periodo) => pedir('GET', '/api/decisiones/situacion?periodo=' + encodeURIComponent(periodo)),
-  resumen: () => pedir('GET', '/api/warehouse/resumen'),
+  resumen: (periodo) => pedir('GET', '/api/warehouse/resumen?periodo=' + encodeURIComponent(periodo)),
   cargarWarehouse: (demo) => pedir('POST', '/api/warehouse/cargar', { demo }),
   exportarWarehouse: () => pedir('GET', '/api/warehouse/exportar'),
-  conjuntosWeka: () => pedir('GET', '/api/warehouse/weka'),
+  conjuntosWeka: (periodo) => pedir('GET', '/api/warehouse/weka?periodo=' + encodeURIComponent(periodo)),
   wekaJavaEstado: () => pedir('GET', '/api/warehouse/weka-java/estado'),
-  analizarWeka: (id) => pedir('POST', '/api/warehouse/weka-java/' + encodeURIComponent(id)),
-  descargarWeka: (id) => pedir('GET', '/api/warehouse/weka/' + encodeURIComponent(id)),
+  analizarWeka: (id, periodo) => pedir('POST', '/api/warehouse/weka-java/' + encodeURIComponent(id) + '?periodo=' + encodeURIComponent(periodo)),
+  descargarWeka: (id, periodo) => pedir('GET', '/api/warehouse/weka/' + encodeURIComponent(id) + '?periodo=' + encodeURIComponent(periodo)),
 };
 
 export function descargar(archivos) {
@@ -46,8 +46,10 @@ export const fechaHora = (f) => new Date(f).toLocaleString('es-MX', { dateStyle:
 const nf = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const nf2 = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 export const n0 = (v) => nf.format(v);
+export const nd = (v, d = 1) => new Intl.NumberFormat('en-US', { maximumFractionDigits: d, minimumFractionDigits: 0 }).format(v);
 export const n2 = (v) => nf2.format(v);
 export const pct0 = (v) => Math.round(v * 100) + '%';
+export const NOMBRE_PERIODO = { '30d': 'Últimos 30 días', trimestral: 'Trimestral (90 días)', semestral: 'Semestral (180 días)', anual: 'Anual (365 días)' };
 export function irA(clave) {
   if (window.parent !== window) window.parent.postMessage({ tipo: 'abrir-pestana', k: clave }, window.location.origin);
 }

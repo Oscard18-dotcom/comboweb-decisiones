@@ -94,7 +94,7 @@ details summary{cursor:pointer;font-weight:650;color:var(--pri)}
 .hb-b i{display:block;height:100%;background:var(--pri)}
 .hb-e{font-size:14px}
 .hb-v{font-size:13px;font-variant-numeric:tabular-nums}
-.cols{display:flex;align-items:flex-end;gap:10px;height:210px;padding-top:6px;overflow-x:auto;border-bottom:2px solid var(--tinta)}
+.cols{display:flex;align-items:flex-end;gap:10px;height:210px;padding-top:6px;border-bottom:2px solid var(--tinta)}
 .col{flex:1 0 30px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%;min-width:30px}
 .col i{display:block;width:62%;background:var(--pri);min-height:2px}
 .col-v{font-size:11px;color:var(--tinta2);font-variant-numeric:tabular-nums}
