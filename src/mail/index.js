@@ -1,3 +1,4 @@
+// Selector del servicio de correo. Se lee en cada envío para poder cambiarlo en pruebas.
 let reemplazo = null;
 const nombre = () => process.env.MAIL_PROVIDER || 'consola';
 function obtener() {

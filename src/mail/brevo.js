@@ -1,3 +1,5 @@
+// Correo real por API HTTPS (Brevo, antes Sendinblue). Sirve en hostings que bloquean el puerto SMTP (como Render gratis).
+// MAIL_FROM acepta "Nombre <correo@dominio.com>" o solo el correo; ese remitente debe estar verificado en Brevo.
 function remitente(de) {
   const m = String(de || '').match(/^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/);
   return m ? { name: m[1].trim() || undefined, email: m[2].trim() } : { email: String(de || '').trim() };

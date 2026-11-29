@@ -6,7 +6,8 @@ const { wrap } = require('../util');
 const svc = require('../services/decisiones');
 const ped = require('../services/pedidos');
 
-const PERIODOS = { '30d': { dias: 30, nombre: 'Últimos 30 días' }, trimestral: { dias: 90, nombre: 'Trimestral (90 días)' }, semestral: { dias: 180, nombre: 'Semestral (180 días)' }, anual: { dias: 365, nombre: 'Anual (365 días)' } };
+const periodos = require('../services/periodo');
+const datos = require('../services/decisiones-datos');
 const FECHA = "(p.creado_en AT TIME ZONE 'America/Mexico_City')::date";
 const r2 = (n) => Math.round(Number(n) * 100) / 100;
 
@@ -23,10 +24,8 @@ async function casosConDatos() {
   });
 }
 router.get('/situacion', wrap(async (req, res) => {
-  const clave = req.query.periodo === undefined ? '30d' : String(req.query.periodo);
-  if (!Object.hasOwn(PERIODOS, clave)) return res.status(400).json({ error: 'Elige 30 días, trimestral, semestral o anual.' });
-  const per = PERIODOS[clave];
-  const hasta = ped.todayMX(); const desde = ped.addDays(hasta, -(per.dias - 1));
+  let per; try { per = periodos.resolver(req.query.periodo); } catch (e) { return res.status(e.status || 400).json({ error: e.message }); }
+  const { desde, hasta } = per;
   const [hoy, vt, costo, top, reorden, dec] = await Promise.all([
     db.query(`SELECT coalesce(sum(total),0) AS t FROM pedidos p WHERE ${FECHA} = $1`, [hasta]),
     db.query(`SELECT count(*)::int AS n, coalesce(sum(total),0) AS t FROM pedidos p WHERE ${FECHA} BETWEEN $1 AND $2`, [desde, hasta]),
@@ -38,13 +37,19 @@ router.get('/situacion', wrap(async (req, res) => {
     db.query('SELECT count(*)::int AS n FROM decisiones'),
   ]);
   const ventas = Number(vt.rows[0].t), c = Number(costo.rows[0].c);
-  res.json({ periodo: clave, nombre: per.nombre, dias: per.dias, desde, hasta,
-    periodos: Object.entries(PERIODOS).map(([k, v]) => ({ clave: k, nombre: v.nombre })),
+  res.json({ periodo: per.clave, nombre: per.nombre, dias: per.dias, desde, hasta, periodos: periodos.LISTA,
     ventas_hoy: r2(hoy.rows[0].t), ventas: r2(ventas), pedidos: vt.rows[0].n, margen_pct: ventas > 0 ? Math.round((ventas - c) / ventas * 1000) / 10 : 0,
     top_producto: top.rows[0] || null, insumos_en_reorden: reorden.rows[0].n, decisiones: dec.rows[0].n });
 }));
 
-router.get('/casos', wrap(async (req, res) => res.json({ casos: await casosConDatos(), criterios: svc.CRITERIOS.map(({ clave, nombre, tipo, idea }) => ({ clave, nombre, tipo, idea })) })));
+router.get('/casos', wrap(async (req, res) => {
+  let per; try { per = periodos.resolver(req.query.periodo); } catch (e) { return res.status(e.status || 400).json({ error: e.message }); }
+  const guardados = await casosConDatos();
+  // Con datos del periodo se muestran las matrices calculadas; sin ellos, el ejemplo (o lo que se haya guardado antes).
+  const calculados = await datos.casos(per);
+  const casos = calculados.map((c) => c.calculado ? c : { ...(guardados.find((g) => g.id === c.id) || c), calculado: false, periodo: per.clave, nota_datos: c.nota_datos });
+  res.json({ casos, periodo: { clave: per.clave, nombre: per.nombre, desde: per.desde, hasta: per.hasta }, criterios: svc.CRITERIOS.map(({ clave, nombre, tipo, idea }) => ({ clave, nombre, tipo, idea })) });
+}));
 
 router.put('/casos/:id', wrap(async (req, res) => {
   const caso = /^[a-z0-9-]{1,40}$/.test(req.params.id) ? svc.caso(req.params.id) : null;
@@ -95,7 +100,8 @@ router.post('/', wrap(async (req, res) => {
   }
   const conocido = svc.caso(caso);
   const titulo = (conocido ? conocido.titulo : typeof b.titulo === 'string' ? b.titulo.trim().slice(0, 120) : '') || 'Decisión';
-  const matriz = { alternativas: ev.alternativas, escenarios: ev.escenarios, probabilidades: ev.probabilidades, alfa: ev.alfa,
+  const per = Object.hasOwn(periodos.PERIODOS, b.periodo) ? b.periodo : null;
+  const matriz = { periodo: per, alternativas: ev.alternativas, escenarios: ev.escenarios, probabilidades: ev.probabilidades, alfa: ev.alfa,
     pagos: ev.alternativas.map((_, i) => b.matriz.pagos[i].map(Number)) };
   const resultados = { criterios: ev.resultados.map((r) => ({ clave: r.clave, criterio: r.criterio, valores: r.valores, ganadora: r.ganador === null ? null : ev.alternativas[r.ganador] })), consenso: ev.consenso };
   const { rows } = await db.query(

@@ -3,7 +3,7 @@
     {
       "id": "combo-temporada",
       "titulo": "Combo de temporada",
-      "pregunta": "¿Qué combo de temporada conviene lanzar?",
+      "pregunta": "¿Qué combo conviene impulsar?",
       "unidad": "pesos de utilidad por temporada",
       "origen": "El administrador estimó, para cada combo candidato, la utilidad de toda la temporada (ventas menos costo de insumos y merma) en tres escenarios de demanda. Son estimaciones de ejemplo, no datos observados; puedes editarlas.",
       "columna_extra": "Productos del combo",
@@ -19,8 +19,8 @@
       ],
       "alternativas": [
         {
-          "nombre": "Combo Otoño",
-          "detalle": "Té chai + Galleta",
+          "nombre": "Combo Mini",
+          "detalle": "Para una persona: galleta + café americano",
           "pagos": [
             14000,
             9500,
@@ -28,8 +28,8 @@
           ]
         },
         {
-          "nombre": "Combo Navideño",
-          "detalle": "Café latte + Brownie",
+          "nombre": "Combo Grande",
+          "detalle": "Para compartir en Navidad",
           "pagos": [
             24000,
             13000,
@@ -37,8 +37,8 @@
           ]
         },
         {
-          "nombre": "Combo San Valentín",
-          "detalle": "Cupcake + Café latte",
+          "nombre": "Combo Pareja",
+          "detalle": "Para San Valentín: dos bebidas y dos postres",
           "pagos": [
             19000,
             11000,
@@ -46,8 +46,8 @@
           ]
         },
         {
-          "nombre": "Combo Regreso a clases",
-          "detalle": "Galleta + Café americano",
+          "nombre": "Combo Clásico",
+          "detalle": "Cupcake + brownie + café latte",
           "pagos": [
             11000,
             9800,

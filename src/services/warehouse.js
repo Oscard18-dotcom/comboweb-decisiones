@@ -1,5 +1,5 @@
 const db = require('../db');
-const { TODOS, comboDe } = require('./combos');
+const combosSvc = require('./combos');
 const demo = require('./ventas-demo');
 
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
@@ -34,20 +34,24 @@ const TZ = "'America/Mexico_City'";
 const num = (x) => Number(x || 0);
 const r2 = (n) => Math.round(Number(n) * 100) / 100;
 
+// Las dimensiones salen del catálogo de combos (los activos o no) y de lo que ya se vendió (aunque el combo se haya eliminado).
 async function refrescarDimensiones(c) {
-  for (const k of TODOS)
-    await c.query('INSERT INTO dw.dim_combo(clave,nombre,productos) VALUES($1,$2,$3) ON CONFLICT (clave) DO UPDATE SET nombre=EXCLUDED.nombre, productos=EXCLUDED.productos',
-      [k.clave, k.nombre, k.productos.length ? k.productos.join(' + ') : 'A elección del cliente']);
+  const poner = (clave, nombre, productos) => c.query('INSERT INTO dw.dim_combo(clave,nombre,productos) VALUES($1,$2,$3) ON CONFLICT (clave) DO UPDATE SET nombre=EXCLUDED.nombre, productos=EXCLUDED.productos', [clave, nombre, productos]);
+  const vivos = await combosSvc.listar(c), claves = new Set(['personalizado']);
+  for (const k of vivos) { claves.add(k.clave); await poner(k.clave, k.nombre, k.items.map((i) => `${i.cantidad} ${i.nombre}`).join(' + ').slice(0, 250) || '—'); }
+  await poner('personalizado', 'Combo personalizado', 'A elección del cliente');
+  for (const x of (await c.query("SELECT combo, max(combo_nombre) AS nombre FROM pedidos WHERE combo IS NOT NULL AND combo <> 'personalizado' GROUP BY combo")).rows)
+    if (!claves.has(x.combo)) await poner(x.combo, `${x.nombre || x.combo} (eliminado)`.slice(0, 60), '—');
 }
 
 async function cargarPedidos(c) {
-  await refrescarDimensiones(c);
   await c.query('DELETE FROM dw.fact_ventas');
+  await c.query('DELETE FROM dw.dim_combo');          // se reconstruye con los combos de hoy (los viejos ya no aplican)
+  await refrescarDimensiones(c);
   const { rows } = await c.query(`
     SELECT p.id, to_char((p.creado_en AT TIME ZONE ${TZ})::date,'YYYYMMDD')::int AS fkey, to_char((p.creado_en AT TIME ZONE ${TZ})::date,'YYYY-MM-DD') AS f,
-           p.total,
+           p.total, p.combo,
            (SELECT COALESCE(sum(cantidad),0) FROM pedido_items WHERE pedido_id=p.id)::int AS piezas,
-           (SELECT array_agg(DISTINCT pr.nombre) FROM pedido_items pi JOIN productos pr ON pr.id=pi.producto_id WHERE pi.pedido_id=p.id) AS productos,
            COALESCE((SELECT sum(m.cantidad*i.costo_unitario) FROM movimientos_inventario m JOIN insumos i ON i.id=m.insumo_id WHERE m.pedido_id=p.id AND m.tipo='salida'),0) AS costo
       FROM pedidos p ORDER BY p.id`);
   if (!rows.length) return 0;
@@ -55,7 +59,7 @@ async function cargarPedidos(c) {
   const aDate = (t) => { const [y, m, d] = t.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)); };
   await asegurarFechas(c, aDate(fechas[0]), aDate(fechas[fechas.length - 1]));
   const combos = Object.fromEntries((await c.query('SELECT combo_key, clave FROM dw.dim_combo')).rows.map((x) => [x.clave, x.combo_key]));
-  const filas = rows.filter((x) => x.piezas > 0).map((x) => [x.fkey, combos[comboDe(x.productos || []).clave], x.id, x.piezas, x.total, x.costo]);
+  const filas = rows.filter((x) => x.piezas > 0).map((x) => [x.fkey, combos[x.combo] || combos.personalizado, x.id, x.piezas, x.total, x.costo]);
   for (let i = 0; i < filas.length; i += 500) {
     const lote = filas.slice(i, i + 500), params = [];
     const v = lote.map((f, k) => { params.push(...f); return '(' + f.map((_, j) => '$' + (k * 6 + j + 1)).join(',') + ')'; }).join(',');
@@ -107,17 +111,21 @@ async function sincronizar() {
   return conc;
 }
 
-async function resumen() {
+// Todo el resumen se calcula solo con las ventas del periodo elegido (por omisión, los últimos 30 días).
+async function resumen(periodo = require('./periodo').resolver()) {
   const conc = await sincronizar();
-  const q = async (sql) => (await db.query(sql)).rows;
-  const [k] = await q('SELECT COALESCE(SUM(ingreso),0) AS ingreso, COALESCE(SUM(costo),0) AS costo, COALESCE(SUM(cantidad),0) AS piezas, COUNT(*) AS pedidos FROM dw.fact_ventas');
-  const meses = await q(`SELECT d.anio, d.mes, d.nombre_mes, SUM(f.ingreso) AS ingreso, SUM(f.ingreso-f.costo) AS utilidad, SUM(f.cantidad) AS piezas FROM dw.fact_ventas f JOIN dw.dim_fecha d USING (fecha_key) GROUP BY d.anio,d.mes,d.nombre_mes ORDER BY d.anio,d.mes`);
-  const combos = await q(`SELECT c.nombre, c.productos, COUNT(*) AS pedidos, SUM(f.cantidad) AS piezas, SUM(f.ingreso) AS ingreso, SUM(f.ingreso-f.costo) AS utilidad FROM dw.fact_ventas f JOIN dw.dim_combo c USING (combo_key) GROUP BY c.nombre,c.productos ORDER BY ingreso DESC`);
-  const dias = await q(`SELECT d.dia_semana, d.nombre_dia, SUM(f.ingreso) AS ingreso, SUM(f.cantidad) AS piezas FROM dw.fact_ventas f JOIN dw.dim_fecha d USING (fecha_key) GROUP BY d.dia_semana,d.nombre_dia ORDER BY d.dia_semana`);
-  const temporadas = await q(`SELECT d.temporada, SUM(f.ingreso) AS ingreso, SUM(f.cantidad) AS piezas, COUNT(DISTINCT d.fecha_key) AS dias FROM dw.fact_ventas f JOIN dw.dim_fecha d USING (fecha_key) GROUP BY d.temporada ORDER BY ingreso DESC`);
-  const [ult] = await q('SELECT l.creado_en, l.tipo, l.filas, l.detalle FROM dw.carga_log l ORDER BY l.id DESC LIMIT 1');
+  const { desde, hasta } = periodo;
+  const q = async (sql) => (await db.query(sql, [desde, hasta])).rows;
+  const EN = 'f.fecha_key BETWEEN to_char($1::date,\'YYYYMMDD\')::int AND to_char($2::date,\'YYYYMMDD\')::int';
+  const [k] = await q(`SELECT COALESCE(SUM(ingreso),0) AS ingreso, COALESCE(SUM(costo),0) AS costo, COALESCE(SUM(cantidad),0) AS piezas, COUNT(*) AS pedidos FROM dw.fact_ventas f WHERE ${EN}`);
+  const meses = await q(`SELECT d.anio, d.mes, d.nombre_mes, SUM(f.ingreso) AS ingreso, SUM(f.ingreso-f.costo) AS utilidad, SUM(f.cantidad) AS piezas FROM dw.fact_ventas f JOIN dw.dim_fecha d USING (fecha_key) WHERE ${EN} GROUP BY d.anio,d.mes,d.nombre_mes ORDER BY d.anio,d.mes`);
+  const combos = await q(`SELECT c.nombre, c.productos, COUNT(*) AS pedidos, SUM(f.cantidad) AS piezas, SUM(f.ingreso) AS ingreso, SUM(f.ingreso-f.costo) AS utilidad FROM dw.fact_ventas f JOIN dw.dim_combo c USING (combo_key) WHERE ${EN} GROUP BY c.nombre,c.productos ORDER BY ingreso DESC`);
+  const dias = await q(`SELECT d.dia_semana, d.nombre_dia, SUM(f.ingreso) AS ingreso, SUM(f.cantidad) AS piezas FROM dw.fact_ventas f JOIN dw.dim_fecha d USING (fecha_key) WHERE ${EN} GROUP BY d.dia_semana,d.nombre_dia ORDER BY d.dia_semana`);
+  const temporadas = await q(`SELECT d.temporada, SUM(f.ingreso) AS ingreso, SUM(f.cantidad) AS piezas, COUNT(DISTINCT d.fecha_key) AS dias FROM dw.fact_ventas f JOIN dw.dim_fecha d USING (fecha_key) WHERE ${EN} GROUP BY d.temporada ORDER BY ingreso DESC`);
+  const [ult] = (await db.query('SELECT l.creado_en, l.tipo, l.filas, l.detalle FROM dw.carga_log l ORDER BY l.id DESC LIMIT 1')).rows;
+  const [total] = (await db.query('SELECT COUNT(*) AS n FROM dw.fact_ventas')).rows;
   const ingreso = num(k.ingreso), costo = num(k.costo);
-  return { filas: { pedidos: num(k.pedidos) }, ultima_carga: ult || null, conciliacion: conc,
+  return { periodo: { clave: periodo.clave, nombre: periodo.nombre, dias: periodo.dias, desde, hasta }, filas: { pedidos: num(total.n), en_periodo: num(k.pedidos) }, ultima_carga: ult || null, conciliacion: conc,
     kpis: { ingreso, utilidad: ingreso - costo, margen: ingreso ? (ingreso - costo) / ingreso : 0, piezas: num(k.piezas), pedidos: num(k.pedidos) },
     meses: meses.map((x) => ({ etiqueta: `${x.nombre_mes} ${x.anio}`, anio: x.anio, mes: x.mes, ingreso: num(x.ingreso), utilidad: num(x.utilidad), piezas: num(x.piezas) })),
     combos: combos.map((x) => ({ nombre: x.nombre, productos: x.productos, pedidos: num(x.pedidos), piezas: num(x.piezas), ingreso: num(x.ingreso), utilidad: num(x.utilidad) })),

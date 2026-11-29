@@ -4,7 +4,10 @@ if (!process.env.DATABASE_URL) throw new Error('Falta DATABASE_URL en el archivo
 if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32)
   throw new Error('Define JWT_SECRET en .env (mínimo 32 caracteres aleatorios).');
 
+// Render (y otros) publican su dirección pública en una variable propia: si no definiste PUBLIC_URL, se usa esa.
 if (!process.env.PUBLIC_URL && process.env.RENDER_EXTERNAL_URL) process.env.PUBLIC_URL = process.env.RENDER_EXTERNAL_URL;
+// MODO_DEMO=true: sitio público de DEMOSTRACIÓN (pago y correo simulados). Permite publicarlo en línea sin pasarela de pago.
+// Nunca se activa solo: debe escribirse a propósito. No cobra ni manda correos reales.
 const demo = process.env.MODO_DEMO === 'true';
 
 const proveedor = process.env.PAYMENT_PROVIDER || 'simulado';

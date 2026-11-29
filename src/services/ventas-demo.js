@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const db = require('../db');
-const { COMBOS, comboDe } = require('./combos');
+const combosSvc = require('./combos');
 
 const CORREO = 'ventas.demo@encombo.test';
 const HORAS = ['09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00', '18:00'];
@@ -10,8 +10,8 @@ const iso = (d) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.ge
 const sumaDias = (d, n) => new Date(d.getTime() + n * 86400000);
 const cents = (v) => Math.round(Number(v) * 100);
 
-const COSTOS_ANTERIORES = { Harina: 0.022, 'Azúcar': 0.026, Mantequilla: 0.14, Cacao: 0.35, 'Café molido': 0.26, Leche: 0.02, 'Té chai': 0.5, 'Caja chica': 8, 'Caja mediana': 12, 'Caja grande': 18 };
-const COSTOS_ACTUALES = { Harina: 0.035, 'Azúcar': 0.04, Mantequilla: 0.26, Cacao: 0.6, 'Café molido': 0.5, Leche: 0.028, 'Té chai': 0.9, 'Caja chica': 14, 'Caja mediana': 20, 'Caja grande': 30 };
+const COSTOS_ANTERIORES = { Harina: 0.022, 'Azúcar': 0.026, Mantequilla: 0.14, Cacao: 0.35, 'Café molido': 0.26, Leche: 0.02, 'Té chai': 0.5, Caja: 12 };
+const COSTOS_ACTUALES = { Harina: 0.035, 'Azúcar': 0.04, Mantequilla: 0.26, Cacao: 0.6, 'Café molido': 0.5, Leche: 0.028, 'Té chai': 0.9, Caja: 20 };
 
 function rng(semilla) {
   let a = semilla >>> 0;
@@ -22,12 +22,14 @@ function poisson(l, r) { const L = Math.exp(-l); let k = 0, p = 1; do { k++; p *
 const factorMes = (m, d) => (m === 12 ? (d >= 12 && d <= 24 ? 2.6 : 1.7) : m === 2 ? (d <= 14 ? 2.3 : 1.0) : m === 5 ? (d <= 10 ? 2.0 : 1.1) : m === 1 ? 0.8 : m === 10 || (m === 11 && d <= 2) ? 1.4 : m === 8 || m === 9 ? 1.2 : m === 6 || m === 7 ? 0.9 : 1.0);
 const factorDia = [0.7, 0.8, 0.9, 1.0, 1.4, 1.5, 1.2];
 
+// Qué combos se piden más en cada época del año (por la clave del combo del catálogo). Un combo que el administrador
+// cree después pesa 1 todo el año.
 function pesosCombo(m, d) {
   return {
-    otono: m === 10 || (m === 11 && d <= 2) ? 6 : m === 9 || m === 11 ? 2 : 0.6,
-    navideno: m === 12 ? 7 : (m === 11 && d >= 25) ? 5 : m === 1 ? 2 : 0.5,
-    'san-valentin': m === 2 && d <= 14 ? 8 : m === 2 ? 1 : 0.5,
-    'regreso-clases': m === 8 || m === 9 ? 6 : 0.7,
+    pequeno: m === 10 || (m === 11 && d <= 2) ? 6 : m === 9 || m === 11 ? 2 : 0.8,            // Combo Mini: otoño / Día de Muertos
+    mediano: m === 8 || m === 9 ? 6 : m === 1 ? 2.5 : 1.4,                                     // Combo Clásico: regreso a clases
+    grande: m === 12 ? 7 : (m === 11 && d >= 25) ? 5 : m === 1 ? 2 : m === 5 && d <= 10 ? 3 : 0.7, // Combo Grande: Navidad (para compartir)
+    pareja: m === 2 && d <= 14 ? 8 : m === 2 ? 1.2 : 0.8,                                       // Combo Pareja: San Valentín
     personalizado: m === 5 && d <= 10 ? 4 : 2.2,
   };
 }
@@ -57,7 +59,7 @@ async function hay(q) {
 async function asegurar(c, hoy) {
   if (!hoy) { const [y, m, d] = require('./pedidos').todayMX().split('-').map(Number); hoy = new Date(Date.UTC(y, m - 1, d)); }
   if (await hay(c)) {
-    const viejas = (await c.query("SELECT count(*)::int AS n FROM pedidos p JOIN usuarios u ON u.id=p.cliente_id WHERE lower(u.correo)=$1 AND p.presentacion_id IS NOT NULL", [CORREO])).rows[0].n;
+    const viejas = (await c.query("SELECT count(*)::int AS n FROM pedidos p JOIN usuarios u ON u.id=p.cliente_id WHERE lower(u.correo)=$1 AND (p.presentacion_id IS NOT NULL OR p.combo IS NULL)", [CORREO])).rows[0].n;
     if (!viejas) return 0;
     await quitar(c);
   }
@@ -71,7 +73,10 @@ async function asegurar(c, hoy) {
     if (!receta.has(x.producto_id)) receta.set(x.producto_id, []);
     receta.get(x.producto_id).push([x.insumo_id, x.por_pieza]);
   }
-  const combosVigentes = COMBOS.filter((k) => k.productos.every((n) => porNombre.has(n)));
+  const combosVigentes = (await combosSvc.listar(c)).filter((k) => k.disponible);
+  const llaveProductos = (nombres) => [...new Set(nombres)].sort().join('|');
+  const llavesCombos = new Set(combosVigentes.map((k) => llaveProductos(k.items.map((i) => i.nombre))));
+  const idCaja = (await c.query("SELECT id FROM insumos WHERE nombre='Caja'")).rows[0];
 
   const r = rng(20261103);
   const elegir = (pesos) => { let x = r() * pesos.reduce((a, b) => a + b, 0); for (let i = 0; i < pesos.length; i++) { x -= pesos[i]; if (x <= 0) return i; } return pesos.length - 1; };
@@ -83,30 +88,37 @@ async function asegurar(c, hoy) {
     const cuantos = poisson(2.4 * factorMes(m, dia) * factorDia[dow], r);
     const pesos = pesosCombo(m, dia);
     const opciones = [...combosVigentes.map((k) => k.clave), 'personalizado'];
+    const pesoDe = (k) => pesos[k] ?? 1;
     for (let n = 0; n < cuantos; n++) {
-      const clave = opciones[elegir(opciones.map((k) => pesos[k]))];
-      let nombres;
+      const clave = opciones[elegir(opciones.map(pesoDe))];
+      let lineas, cajas = 1, comboNombre = 'Combo personalizado';
       if (clave === 'personalizado') {
+        let nombres;
         do {
           const cuantosProd = 2 + Math.floor(r() * 2), usados = new Set();
           while (usados.size < Math.min(cuantosProd, productos.length)) usados.add(productos[Math.floor(r() * productos.length)].nombre);
           nombres = [...usados];
-        } while (comboDe(nombres).clave !== 'personalizado');
-      } else nombres = combosVigentes.find((k) => k.clave === clave).productos;
-      const lineas = nombres.map((nombre) => ({ producto: porNombre.get(nombre), cantidad: 1 + Math.floor(r() * 2) }));
+        } while (llavesCombos.has(llaveProductos(nombres)));
+        lineas = nombres.map((nombre) => ({ producto: porNombre.get(nombre), cantidad: 1 + Math.floor(r() * 2) }));
+      } else {
+        const k = combosVigentes.find((x) => x.clave === clave), veces = 1 + Math.floor(r() * 2);
+        lineas = k.items.map((i) => ({ producto: porNombre.get(i.nombre), cantidad: i.cantidad * veces }));
+        cajas = veces; comboNombre = k.nombre;
+      }
       const hora = HORAS[Math.floor(r() * HORAS.length)];
       const total = lineas.reduce((a, l) => a + cents(l.producto.precio) * l.cantidad, 0) / 100;
       const insumos = new Map();
       for (const l of lineas) for (const [ins, por] of receta.get(l.producto.id) || []) insumos.set(ins, (insumos.get(ins) || 0) + por * l.cantidad);
-      pedidos.push({ fecha: iso(d), hora, lineas, total, insumos });
+      if (idCaja) insumos.set(idCaja.id, (insumos.get(idCaja.id) || 0) + cajas);
+      pedidos.push({ fecha: iso(d), hora, lineas, total, insumos, combo: clave, comboNombre });
     }
   }
 
   const LOTE = 200;
   for (let i = 0; i < pedidos.length; i += LOTE) {
     const lote = pedidos.slice(i, i + LOTE), params = [];
-    const v = lote.map((p, k) => { params.push(clienteId, p.fecha, p.hora, p.total, p.fecha + ' ' + p.hora); const b = k * 5; return `($${b + 1},$${b + 2}::date,$${b + 3}::time,$${b + 4},'Entregado',($${b + 5}::timestamp AT TIME ZONE 'America/Mexico_City'))`; }).join(',');
-    const ids = (await c.query(`INSERT INTO pedidos(cliente_id,fecha_entrega,hora_entrega,total,estatus,creado_en) VALUES ${v} RETURNING id`, params)).rows.map((x) => x.id);
+    const v = lote.map((p, k) => { params.push(clienteId, p.fecha, p.hora, p.total, p.fecha + ' ' + p.hora, p.combo, p.comboNombre); const b = k * 7; return `($${b + 1},$${b + 2}::date,$${b + 3}::time,$${b + 4},'Entregado',($${b + 5}::timestamp AT TIME ZONE 'America/Mexico_City'),$${b + 6},$${b + 7})`; }).join(',');
+    const ids = (await c.query(`INSERT INTO pedidos(cliente_id,fecha_entrega,hora_entrega,total,estatus,creado_en,combo,combo_nombre) VALUES ${v} RETURNING id`, params)).rows.map((x) => x.id);
     const items = [], movs = [], hist = [];
     lote.forEach((p, k) => {
       const id = ids[k];
@@ -131,7 +143,7 @@ const PROV_DOMINIO = '@proveedor.demo.encombo.test';
 const PROVEEDORES_DEMO = [
   { nombre: 'La Espiga (demostración)', correo: 'laespiga' + PROV_DOMINIO, insumos: ['Harina', 'Azúcar', 'Mantequilla', 'Cacao'], dias: 2, puntual: 0.92 },
   { nombre: 'Insumos del Valle (demostración)', correo: 'valle' + PROV_DOMINIO, insumos: ['Café molido', 'Leche', 'Té chai', 'Cacao', 'Mantequilla'], dias: 4, puntual: 0.6 },
-  { nombre: 'Empaques Xalapa (demostración)', correo: 'empaques' + PROV_DOMINIO, insumos: ['Caja chica', 'Caja mediana', 'Caja grande', 'Azúcar'], dias: 3, puntual: 0.8 },
+  { nombre: 'Empaques Xalapa (demostración)', correo: 'empaques' + PROV_DOMINIO, insumos: ['Caja', 'Azúcar'], dias: 3, puntual: 0.8 },
 ];
 async function hayProveedores(q) {
   return (await q.query('SELECT count(*)::int AS n FROM proveedores WHERE correo LIKE $1', ['%' + PROV_DOMINIO])).rows[0].n;

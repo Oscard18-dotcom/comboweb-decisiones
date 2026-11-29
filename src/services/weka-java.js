@@ -69,7 +69,7 @@ function lectura(j) {
     : `Ningún algoritmo mejora con claridad el error de la línea base (${base.rmse.toFixed(2)} piezas).${nota}` };
 }
 
-async function analizar(id) {
+async function analizar(id, periodo = require('./periodo').resolver()) {
   if (!weka.IDS.includes(id)) throw Object.assign(new Error('Ese conjunto de datos no existe.'), { status: 404 });
   const d = await disponibilidad();
   if (!d.disponible) throw Object.assign(new Error(d.motivo), { status: 503 });
@@ -77,8 +77,8 @@ async function analizar(id) {
   ocupado = true;
   const archivo = path.join(os.tmpdir(), `combo-${crypto.randomBytes(8).toString('hex')}.arff`);
   try {
-    const { archivos } = await weka.descargar(id);              // 409 si todavía no hay datos
-    fs.writeFileSync(archivo, archivos[0].contenido, { mode: 0o600 });
+    const { ds, arff } = await weka.preparar(id, periodo);       // 409 si todavía no hay datos en ese periodo
+    fs.writeFileSync(archivo, arff, { mode: 0o600 });
     const t0 = Date.now();
     const j = await ejecutar(archivo, EXCLUIR[id] || []);
     j.validacion = String(j.validacion).replace('validacion cruzada', 'validación cruzada');
@@ -86,7 +86,7 @@ async function analizar(id) {
     const nombre = weka.CATALOGO.find((c) => c.id === id).titulo;
     const lec = lectura(j);
     j.resultados = j.resultados.map((r) => ({ ...r, algoritmo: bonito(r.algoritmo) })); j.mejor = bonito(orig);
-    return { id, titulo: nombre, ...j, ...lec, segundos: Math.round((Date.now() - t0) / 100) / 10, nota_exclusion: (EXCLUIR[id] || []).length ? HISTORIAL : null };
+    return { id, titulo: nombre, periodo: { clave: periodo.clave, nombre: periodo.nombre, desde: periodo.desde, hasta: periodo.hasta }, ...weka.resumenDatos(id, ds), ...j, ...lec, segundos: Math.round((Date.now() - t0) / 100) / 10, nota_exclusion: (EXCLUIR[id] || []).length ? HISTORIAL : null };
   } finally { ocupado = false; try { fs.rmSync(archivo, { force: true }); } catch { /* ya no existe */ } }
 }
 
