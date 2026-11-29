@@ -1,14 +1,11 @@
 services:
   - type: web
     name: comboweb-decisiones
-    runtime: node
+    runtime: docker
     plan: free
-    buildCommand: npm install --omit=dev
-    startCommand: npm run start:nube
+    dockerfilePath: ./Dockerfile
     healthCheckPath: /
     envVars:
-      - key: NODE_VERSION
-        value: "22"
       - key: NODE_ENV
         value: production
       - key: MODO_DEMO

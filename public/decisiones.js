@@ -12,6 +12,6 @@
   }
   Personal.registrar('dec', 'Toma de decisiones', ['admin'], 5.5, (cont, H) => {
     escuchar();
-    cont.append(H.e('iframe', { id: 'marco-decisiones', src: '/decisiones-ng/', title: 'Toma de decisiones y data warehouse', style: 'width:100%;height:900px;border:0;display:block;background:transparent', loading: 'eager' }));
+    cont.append(H.e('iframe', { id: 'marco-decisiones', src: '/decisiones-vue/', title: 'Toma de decisiones y data warehouse', style: 'width:100%;height:900px;border:0;display:block;background:transparent', loading: 'eager' }));
   });
 })();

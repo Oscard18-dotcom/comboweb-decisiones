@@ -242,12 +242,21 @@ Recuperación de contraseña por correo, reembolsos desde el sistema, costos his
 
 Es ComboWeb App más la pestaña **Toma de decisiones** del administrador, con dos partes:
 
-### 1. Pantalla en Angular
-- El código fuente está en `angular-decisiones/` (Angular 22, componentes y señales, sin otras librerías de interfaz ni de gráficas).
-- Ya viene **compilado** en `public/decisiones-ng/`; el servidor lo entrega tal cual, por eso Render no necesita compilarlo.
+### 1. Pantalla en Vue.js (solo la parte gráfica)
+- El código fuente está en `vue-decisiones/` (Vue 3 + Vite, sin otras librerías de interfaz ni de gráficas). Es una capa **delgada**: solo dibuja la pantalla y pide todo al servidor.
+- **Todo lo importante vive en el servidor Node:** los seis criterios de decisión (`src/services/decisiones.js`), las cifras de "Situación actual" por periodo (`GET /api/decisiones/situacion`), el almacén de datos, la generación de los ARFF y el análisis con Weka. Quien lea el código del navegador solo ve la interfaz, no los algoritmos ni los datos.
+- Ya viene **compilado** en `public/decisiones-vue/`; el servidor lo entrega tal cual (plantillas precompiladas, sin `eval`, compatible con la política de seguridad CSP de helmet).
 - La pestaña del sistema (`public/decisiones.js`) la muestra dentro de un marco de la misma página y reutiliza la sesión del administrador.
-- Si cambias algo del código de Angular, vuelve a compilar:  `npm run angular:compilar`  (requiere internet la primera vez; deja el resultado en `public/decisiones-ng/`).
+- Si cambias algo del código de Vue, vuelve a compilar:  `npm run vue:compilar`  (requiere internet la primera vez; deja el resultado en `public/decisiones-vue/`).
 - Nota: un framework no oculta el código (el navegador siempre recibe la pantalla). Lo que protege el sistema es lo que está en el servidor: sesiones, permisos por rol, validaciones y cálculos.
+- **Situación actual del negocio:** menú de periodo (últimos 30 días, trimestral = 90, semestral = 180 y anual = 365 días). El servidor acepta solo esos cuatro valores.
+
+### Weka con Java (integrado)
+- El servidor Node genera el ARFF y lanza un programa Java (`java/src/AnalisisWeka.java`) que usa la **librería de Weka**: ZeroR (línea base), J48 y Naive Bayes para clases nominales; ZeroR, Regresión lineal y REPTree para la clase numérica, con validación cruzada de 10 particiones. Los resultados aparecen en la pestaña **Weka** con el botón «Analizar con Weka».
+- En `proveedor` se excluye `dias_entrega` del análisis (define directamente la clase `puntual`; incluirla daría 100 % engañoso).
+- Si el servidor no tiene Java o la librería, el botón no aparece y la descarga de ARFF sigue funcionando.
+- **En la nube (Render)** hace falta la imagen Docker del `Dockerfile` (Node 22 + Java 17 + Weka 3.8.6). Una sola JVM a la vez, con `-Xmx192m` (`WEKA_XMX`). API (solo administrador): `GET /api/warehouse/weka-java/estado` y `POST /api/warehouse/weka-java/:id`.
+- **En tu computadora:** instala Java 17 o superior y coloca `weka.jar` (y `mtj.jar`, `core.jar`, `arpack_combined.jar`) en `java/lib/`; compila con `javac -cp "java/lib/*" -d java/clases java/src/AnalisisWeka.java`. (Weka se distribuye con licencia GPL.)
 
 ### 2. Toma de decisiones
 - 3 casos de ejemplo (combo de temporada, producción diaria, proveedor) con matriz de pagos editable.
@@ -278,7 +287,7 @@ Es ComboWeb App más la pestaña **Toma de decisiones** del administrador, con d
 - Aun así, lo que llega al navegador siempre se puede ver con F12: la protección real está en el servidor (sesiones, permisos por rol, validaciones, cálculos) y en mantener el repositorio privado.
 
 ### Pruebas
-`npm run test:decisiones`, `npm run test:warehouse`, `npm run test:proteccion`, `npm run test:ui` y las anteriores. La prueba de la pantalla Angular en un navegador real es `npm run test:angular` (necesita `npm i --no-save playwright && npx playwright install chromium`).
+`npm run test:decisiones`, `npm run test:warehouse`, `npm run test:weka`, `npm run test:proteccion`, `npm run test:ui` y las anteriores. La prueba de la pantalla Vue en un navegador real es `npm run test:vue` (necesita `npm i --no-save playwright && npx playwright install chromium`).
 
 
 ---

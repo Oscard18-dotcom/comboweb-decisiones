@@ -130,6 +130,21 @@ const R = Date.now();
     t('Reportes de decisiones: rango inválido devuelve 400', (await call('GET', '/api/reportes/decisiones?desde=2026-12-01&hasta=2026-01-01', undefined, admin)).s === 400);
     t('Reportes de decisiones: solo el administrador', (await call('GET', '/api/reportes/decisiones', undefined, cocina)).s === 403 && (await call('GET', '/api/reportes/decisiones')).s === 401);
 
+    // --- Situación actual del negocio: menú de periodo (30 días, trimestral, semestral, anual) ---
+    const sit = {};
+    for (const k of ['30d', 'trimestral', 'semestral', 'anual']) sit[k] = await call('GET', `/api/decisiones/situacion?periodo=${k}`, undefined, admin);
+    t('situación: los cuatro periodos responden 200', Object.values(sit).every((x) => x.s === 200), JSON.stringify(Object.values(sit).map((x) => x.s)));
+    t('situación: dias 30/90/180/365', [30, 90, 180, 365].every((d, i) => Object.values(sit)[i].j.dias === d));
+    t('situación: el rango coincide con los días', Object.values(sit).every((x) => (Date.parse(x.j.hasta) - Date.parse(x.j.desde)) / 864e5 === x.j.dias - 1));
+    t('situación: ventas nunca disminuyen al ampliar el periodo', sit['30d'].j.ventas <= sit.trimestral.j.ventas && sit.trimestral.j.ventas <= sit.semestral.j.ventas && sit.semestral.j.ventas <= sit.anual.j.ventas);
+    t('situación: sin periodo equivale a 30 días', (await call('GET', '/api/decisiones/situacion', undefined, admin)).j.dias === 30);
+    t('situación: trae lista de periodos y cifras fijas', sit.anual.j.periodos.length === 4 && ['ventas_hoy', 'margen_pct', 'insumos_en_reorden', 'decisiones'].every((k) => typeof sit.anual.j[k] === 'number'));
+    for (const mal of ['999', "30d'; DROP TABLE pedidos;--", 'toString', '__proto__', 'constructor', '']) {
+      const r = await call('GET', '/api/decisiones/situacion?periodo=' + encodeURIComponent(mal), undefined, admin);
+      t(`situación rechaza periodo "${mal.slice(0, 14)}"`, r.s === 400 && !/at |Error:/.test(r.texto), r.texto.slice(0, 100));
+    }
+    t('situación: solo administrador (401/403)', (await call('GET', '/api/decisiones/situacion')).s === 401 && (await call('GET', '/api/decisiones/situacion', undefined, cocina)).s === 403);
+
     const fs = require('fs'), path = require('path');
     const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
     t('index.html carga decisiones.js antes de app.js', html.indexOf('decisiones.js') > 0 && html.indexOf('decisiones.js') < html.indexOf('app.js'));

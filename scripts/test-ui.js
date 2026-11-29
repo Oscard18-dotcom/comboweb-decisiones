@@ -334,7 +334,7 @@ const cambiar = (w, el, valor) => { el.value = valor; el.dispatchEvent(new w.Eve
     t('eliminar proveedor nuevo: se borra de verdad', await until(() => /se eliminó/.test($('#staff').textContent)) && (await db.query("SELECT 1 FROM proveedores WHERE nombre LIKE 'UI7 Borrable%'")).rows.length === 0 && limpio(w));
     t('pedidos a proveedor: sin errores de JavaScript en toda la sección', errores.length === 0, errores.join(' | '));
     pest(w, 'Toma de decisiones').click();
-    t('decisiones: la pestaña inserta la aplicación Angular en un marco de la misma página', await until(() => { const m = w.document.querySelector('#staff iframe#marco-decisiones'); return m && m.getAttribute('src') === '/decisiones-ng/' && m.getAttribute('title'); }));
+    t('decisiones: la pestaña inserta la aplicación Vue en un marco de la misma página', await until(() => { const m = w.document.querySelector('#staff iframe#marco-decisiones'); return m && m.getAttribute('src') === '/decisiones-vue/' && m.getAttribute('title'); }));
     t('decisiones: la pestaña abre sin errores de JavaScript', errores.length === 0, errores.join(' | '));
     pest(w, 'Usuarios').click();
     t('usuarios: sin basura en pantalla', await until(() => w.document.querySelectorAll('#staff tbody tr').length >= 3) && limpio(w));

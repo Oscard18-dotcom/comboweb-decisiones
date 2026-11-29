@@ -106,6 +106,31 @@ function leerArff(txt) {
     r = await call('GET', '/api/warehouse/weka/produccion_diaria?formato=csv', undefined, admin);
     t('solo se entrega ARFF (el parámetro formato ya no existe)', r.s === 200 && r.j.archivos.length === 1 && r.j.archivos[0].nombre === 'produccion_diaria.arff');
 
+    // --- Análisis con Weka en Java ---
+    for (const [n, tok] of [['sin sesión', undefined], ['cocina', cocina], ['almacén', almacen]]) {
+      const a = await call('POST', '/api/warehouse/weka-java/proveedor', undefined, tok), b = await call('GET', '/api/warehouse/weka-java/estado', undefined, tok);
+      t(`Weka Java: ${n} no puede analizar ni ver el estado`, [a.s, b.s].every((x) => x === (tok ? 403 : 401)), [a.s, b.s].join());
+    }
+    for (const mal of ['todos', '../../etc/passwd', 'proveedor;rm -rf /', '$(id)', '__proto__']) {
+      const m = await call('POST', `/api/warehouse/weka-java/${encodeURIComponent(mal)}`, undefined, admin);
+      t(`Weka Java: id no permitido «${mal}» → 404`, m.s === 404 && !/at |Error:/.test(m.texto), m.s);
+    }
+    const est = await call('GET', '/api/warehouse/weka-java/estado', undefined, admin);
+    t('Weka Java: el estado dice si Java y la librería están disponibles', est.s === 200 && typeof est.j.disponible === 'boolean' && (est.j.disponible || /Java|Weka/.test(est.j.motivo)), est.texto);
+    if (est.j.disponible) {
+      const a = await call('POST', '/api/warehouse/weka-java/combo_temporada', undefined, admin);
+      t('Weka Java: combo_temporada devuelve ZeroR, J48 y Naive Bayes con exactitud entre 0 y 1', a.s === 200 && a.j.tipo === 'nominal' && a.j.resultados.length === 3 && a.j.resultados.every((x) => x.exactitud >= 0 && x.exactitud <= 1) && /J48/.test(a.j.mejor) && a.j.weka, a.texto.slice(0, 200));
+      t('Weka Java: J48 supera a la línea base en combo_temporada y lo explica', a.j.supera_base === true && /línea base/.test(a.j.texto));
+      const b = await call('POST', '/api/warehouse/weka-java/produccion_diaria', undefined, admin);
+      t('Weka Java: produccion_diaria es de regresión (RMSE, MAE y correlación)', b.s === 200 && b.j.tipo === 'numerica' && b.j.resultados.every((x) => x.rmse > 0 && x.mae > 0), b.texto.slice(0, 200));
+      const c = await call('POST', '/api/warehouse/weka-java/proveedor', undefined, admin);
+      t('Weka Java: proveedor excluye dias_entrega (si no, daría 100 % engañoso)', c.s === 200 && c.j.excluidos.join() === 'dias_entrega' && c.j.resultados.every((x) => x.exactitud < 0.99) && !!c.j.nota_exclusion, c.texto.slice(0, 200));
+      t('Weka Java: la respuesta no incluye rutas del servidor ni el contenido del ARFF', !/combo-[0-9a-f]{16}|\/tmp\/|@RELATION|@DATA/.test(a.texto + b.texto + c.texto));
+      const [p1, p2] = await Promise.all([call('POST', '/api/warehouse/weka-java/produccion_diaria', undefined, admin), call('POST', '/api/warehouse/weka-java/produccion_diaria', undefined, admin)]);
+      t('Weka Java: un segundo análisis simultáneo se rechaza con 429 (una JVM a la vez)', [p1.s, p2.s].sort().join() === '200,429', [p1.s, p2.s].join());
+      t('Weka Java: no quedan archivos temporales', require('fs').readdirSync(require('os').tmpdir()).filter((f) => /^combo-[0-9a-f]{16}\.arff$/.test(f)).length === 0);
+    } else console.log('INFO sin Java en este equipo: se omiten las pruebas del análisis con Java.');
+
     await wh.quitarDemo();
     t('quitar la demostración elimina también a los proveedores de demostración y sus pedidos', (await q("SELECT count(*)::int n FROM proveedores WHERE correo LIKE '%@proveedor.demo.encombo.test'")).n === 0 && (await q("SELECT count(*)::int n FROM pedidos_proveedor WHERE nota='Pedido de demostración'")).n === 0);
   } catch (e) { fail++; console.log('FAIL error inesperado', e.stack || e.message); }

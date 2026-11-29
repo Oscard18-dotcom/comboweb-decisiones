@@ -4,6 +4,11 @@ const db = require('../db');
 const { auth, roles } = require('../middleware/auth');
 const { wrap } = require('../util');
 const svc = require('../services/decisiones');
+const ped = require('../services/pedidos');
+
+const PERIODOS = { '30d': { dias: 30, nombre: 'Últimos 30 días' }, trimestral: { dias: 90, nombre: 'Trimestral (90 días)' }, semestral: { dias: 180, nombre: 'Semestral (180 días)' }, anual: { dias: 365, nombre: 'Anual (365 días)' } };
+const FECHA = "(p.creado_en AT TIME ZONE 'America/Mexico_City')::date";
+const r2 = (n) => Math.round(Number(n) * 100) / 100;
 
 router.use(auth, roles('admin'));
 router.use(rateLimit({ windowMs: 15 * 60 * 1000, limit: 600, standardHeaders: true, legacyHeaders: false, message: { error: 'Demasiadas consultas. Intenta de nuevo en unos minutos.' } }));
@@ -17,6 +22,28 @@ async function casosConDatos() {
       alternativas: c.alternativas.map((a, i) => ({ ...a, pagos: g.pagos[i] })) };
   });
 }
+router.get('/situacion', wrap(async (req, res) => {
+  const clave = req.query.periodo === undefined ? '30d' : String(req.query.periodo);
+  if (!Object.hasOwn(PERIODOS, clave)) return res.status(400).json({ error: 'Elige 30 días, trimestral, semestral o anual.' });
+  const per = PERIODOS[clave];
+  const hasta = ped.todayMX(); const desde = ped.addDays(hasta, -(per.dias - 1));
+  const [hoy, vt, costo, top, reorden, dec] = await Promise.all([
+    db.query(`SELECT coalesce(sum(total),0) AS t FROM pedidos p WHERE ${FECHA} = $1`, [hasta]),
+    db.query(`SELECT count(*)::int AS n, coalesce(sum(total),0) AS t FROM pedidos p WHERE ${FECHA} BETWEEN $1 AND $2`, [desde, hasta]),
+    db.query(`SELECT coalesce(sum(m.cantidad * i.costo_unitario),0) AS c FROM movimientos_inventario m JOIN insumos i ON i.id = m.insumo_id JOIN pedidos p ON p.id = m.pedido_id
+               WHERE m.tipo = 'salida' AND ${FECHA} BETWEEN $1 AND $2`, [desde, hasta]),
+    db.query(`SELECT pd.nombre, sum(i.cantidad)::int AS piezas FROM pedido_items i JOIN pedidos p ON p.id = i.pedido_id JOIN productos pd ON pd.id = i.producto_id
+               WHERE ${FECHA} BETWEEN $1 AND $2 GROUP BY pd.nombre ORDER BY piezas DESC, pd.nombre LIMIT 1`, [desde, hasta]),
+    db.query('SELECT count(*)::int AS n FROM insumos WHERE activo AND stock <= stock_minimo'),
+    db.query('SELECT count(*)::int AS n FROM decisiones'),
+  ]);
+  const ventas = Number(vt.rows[0].t), c = Number(costo.rows[0].c);
+  res.json({ periodo: clave, nombre: per.nombre, dias: per.dias, desde, hasta,
+    periodos: Object.entries(PERIODOS).map(([k, v]) => ({ clave: k, nombre: v.nombre })),
+    ventas_hoy: r2(hoy.rows[0].t), ventas: r2(ventas), pedidos: vt.rows[0].n, margen_pct: ventas > 0 ? Math.round((ventas - c) / ventas * 1000) / 10 : 0,
+    top_producto: top.rows[0] || null, insumos_en_reorden: reorden.rows[0].n, decisiones: dec.rows[0].n });
+}));
+
 router.get('/casos', wrap(async (req, res) => res.json({ casos: await casosConDatos(), criterios: svc.CRITERIOS.map(({ clave, nombre, tipo, idea }) => ({ clave, nombre, tipo, idea })) })));
 
 router.put('/casos/:id', wrap(async (req, res) => {
