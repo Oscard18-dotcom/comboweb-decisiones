@@ -1,4 +1,4 @@
-# ComboWeb Decisiones · EN COMBO — ComboWeb App + pestaña "Toma de decisiones"
+# ComboWeb App · EN COMBO — Sprints 2 a 8
 
 Sprint 2: **base de datos PostgreSQL**, **autenticación por roles** y **catálogo**.
 Sprint 3: **armado del combo, validación de insumos y horario, pago y comprobante** (HU01 a HU05 del lado del cliente).
@@ -103,7 +103,7 @@ Con `PAYMENT_PROVIDER=simulado` (valor por defecto) la compra lleva a una pantal
 
 ### Tablero de cocina (HU06) — operador de cocina y administrador
 - Muestra los pedidos **de un día** (por defecto hoy) en cuatro columnas por estatus, en orden de hora, con dedicatoria destacada. Los pedidos de días anteriores que siguen sin entregarse salen marcados como **atrasados**.
-- **Ficha técnica** de cada pedido: cliente, entrega, combo, dedicatoria e **ingredientes que consume** (según las recetas vigentes). La cocina no ve precios.
+- **Ficha técnica** de cada pedido: cliente, entrega, tipo de combo, dedicatoria e **ingredientes que consume** (según las recetas vigentes). La cocina no ve precios.
 - El estatus solo avanza **hacia adelante y de uno en uno**: Pendiente → En preparación → Listo para entrega → Entregado. Un doble clic, o dos personas pulsando a la vez, **no duplican** el cambio ni el aviso. Si la pantalla estaba desactualizada, avisa con claridad y se pone al día.
 - Cada cambio queda en el **historial** con fecha, hora y quién lo hizo. El tablero se actualiza solo cada 20 segundos.
 
@@ -153,7 +153,6 @@ En **Mis pedidos** y en el comprobante hay una **línea de tiempo** con la fecha
   - `npm run db:seed` **ya no crea cuentas de prueba cuando `NODE_ENV=production`**.
   - `npm run instalar` (o `instalar.bat`) es el asistente de instalación; `npm run respaldo` guarda una copia de la base de datos en `respaldos/` (se conservan las últimas 14).
 - **Seguridad:** barrido automático de permisos de **todas** las rutas con cada rol (una ruta nueva sin clasificar hace fallar la prueba), ataques a tokens, archivos internos no expuestos, cuerpos enormes (413), carga simultánea.
-- **Weka** (pestaña de Toma de decisiones): descarga en formato ARFF tres conjuntos de datos (combo de temporada, producción diaria y proveedor) para analizarlos en Weka 3.9.6. Guía: `docs/Guia_de_mineria_de_datos_con_Weka`. Prueba: `npm run test:weka`.
 - **Documentación** (carpeta `docs/`): **Manual de usuario** (por rol, con capturas reales, plan de capacitación y lista de aceptación para la Product Owner) y **Documentación técnica** (arquitectura, datos, seguridad, API, pruebas, despliegue y mantenimiento). Vienen en Word y PDF.
 
 ### Para publicar el sistema
@@ -236,59 +235,6 @@ Contraseñas con bcrypt, consultas parametrizadas (sin inyección SQL), límite 
 ## Trabajo futuro
 Recuperación de contraseña por correo, reembolsos desde el sistema, costos históricos por pedido y más: ver la **Documentación técnica, sección 13**.
 
----
-
-## ComboWeb Decisiones (proyecto de comboweb-decisiones)
-
-Es ComboWeb App más la pestaña **Toma de decisiones** del administrador, con dos partes:
-
-### 1. Pantalla en Vue.js (solo la parte gráfica)
-- El código fuente está en `vue-decisiones/` (Vue 3 + Vite, sin otras librerías de interfaz ni de gráficas). Es una capa **delgada**: solo dibuja la pantalla y pide todo al servidor.
-- **Todo lo importante vive en el servidor Node:** los seis criterios de decisión (`src/services/decisiones.js`), las cifras de "Situación actual" por periodo (`GET /api/decisiones/situacion`), el almacén de datos, la generación de los ARFF y el análisis con Weka. Quien lea el código del navegador solo ve la interfaz, no los algoritmos ni los datos.
-- Ya viene **compilado** en `public/decisiones-vue/`; el servidor lo entrega tal cual (plantillas precompiladas, sin `eval`, compatible con la política de seguridad CSP de helmet).
-- La pestaña del sistema (`public/decisiones.js`) la muestra dentro de un marco de la misma página y reutiliza la sesión del administrador.
-- Si cambias algo del código de Vue, vuelve a compilar:  `npm run vue:compilar`  (requiere internet la primera vez; deja el resultado en `public/decisiones-vue/`).
-- Nota: un framework no oculta el código (el navegador siempre recibe la pantalla). Lo que protege el sistema es lo que está en el servidor: sesiones, permisos por rol, validaciones y cálculos.
-- **Situación actual del negocio:** menú de periodo (últimos 30 días, trimestral = 90, semestral = 180 y anual = 365 días). El servidor acepta solo esos cuatro valores.
-
-### Weka con Java (integrado)
-- El servidor Node genera el ARFF y lanza un programa Java (`java/src/AnalisisWeka.java`) que usa la **librería de Weka**: ZeroR (línea base), J48 y Naive Bayes para clases nominales; ZeroR, Regresión lineal y REPTree para la clase numérica, con validación cruzada de 10 particiones. Los resultados aparecen en la pestaña **Weka** con el botón «Analizar con Weka».
-- En `proveedor` se excluye `dias_entrega` del análisis (define directamente la clase `puntual`; incluirla daría 100 % engañoso).
-- Si el servidor no tiene Java o la librería, el botón no aparece y la descarga de ARFF sigue funcionando.
-- **En la nube (Render)** hace falta la imagen Docker del `Dockerfile` (Node 22 + Java 17 + Weka 3.8.6). Una sola JVM a la vez, con `-Xmx192m` (`WEKA_XMX`). API (solo administrador): `GET /api/warehouse/weka-java/estado` y `POST /api/warehouse/weka-java/:id`.
-- **En tu computadora:** instala Java 17 o superior y coloca `weka.jar` (y `mtj.jar`, `core.jar`, `arpack_combined.jar`) en `java/lib/`; compila con `javac -cp "java/lib/*" -d java/clases java/src/AnalisisWeka.java`. (Weka se distribuye con licencia GPL.)
-
-### 2. Toma de decisiones
-- 3 casos de ejemplo (combo de temporada, producción diaria, proveedor) con matriz de pagos editable.
-- 6 criterios: Maximin, Maximax, Laplace, Hurwicz (α), Savage y VME, más el consenso entre ellos.
-- "Guardar como mis datos" guarda la matriz editada; "Volver a los datos de ejemplo" la restaura.
-- Las decisiones se registran con la matriz y lo que decía cada criterio.
-- API (solo administrador): `/api/decisiones/*`.
-
-### 3. Data warehouse (esquema de estrella en PostgreSQL, schema `dw`)
-- Hechos: `dw.fact_ventas` (una fila por pedido entregado). Dimensiones: `dw.dim_fecha` y `dw.dim_combo`.
-- Combos: Combo Otoño (Té chai + Galleta), Combo Navideño (Café latte + Brownie), Combo San Valentín (Cupcake + Café latte), Combo Regreso a clases (Galleta + Café americano) y Combo personalizado (cualquier otra mezcla que elija el cliente). Se definen en `src/services/combos.js`.
-- ETL: extrae de `pedidos`, `pedido_items` y `movimientos_inventario`, clasifica cada pedido en su combo y carga. Se puede repetir sin duplicar y se vuelve a sincronizar solo si deja de coincidir con el sistema.
-- Las ventas de demostración (12 meses, con temporadas) se registran como **pedidos reales entregados** de un cliente inactivo (`ventas.demo@encombo.test`). Por eso el Dashboard, Reportes y Toma de decisiones muestran exactamente los mismos números. Se cargan solas al preparar la nube; `VENTAS_DEMO=false` las desactiva. Comandos: `npm run ventas-demo` y `npm run ventas-demo:quitar`.
-- Panel con indicadores, ventas por combo, una línea de conciliación con Reportes y "Exportar para Power BI" (3 CSV: 2 dimensiones y los hechos).
-- API (solo administrador): `/api/warehouse/*`.
-
-### Dashboard: ventas por periodo
-- El Dashboard tiene un menú de periodo: día (hoy), semana (de lunes a hoy), mes, año, histórico total, últimos 30 días y **Elegir fechas**, que muestra dos calendarios (desde / hasta) y el botón Aplicar. Muestra ventas, pedidos, ticket promedio, utilidad bruta, margen y el detalle por hora, día, semana, mes o año según el periodo. API: `GET /api/reportes/ventas-periodo?periodo=hoy|semana|mes|anio|total|ultimos30|rango` (con `desde` y `hasta` para `rango`; máximo 5 años; solo administrador). Usa los mismos pedidos que Reportes y el almacén de datos.
-
-### Combos en el pedido, el catálogo y Reportes
-- **Sin tamaño de caja:** el pedido ya no pide ni cobra presentación. El total es la suma de los productos y ya no se descuentan cajas del inventario. Las tablas viejas se conservan solo para los pedidos anteriores.
-- Al armar un pedido, el cliente elige primero el **tipo de combo**: los cuatro prearmados (solo muestran sus dos productos y se piden por cantidad de combos) o el **Combo personalizado**, donde elige cualquier producto.
-- El precio de un combo prearmado es la suma de los precios de sus productos. El catálogo público y "Catálogo y precios" del administrador los listan (`GET /api/catalogo` incluye `combos`).
-- Reportes → Ventas por periodo muestra una tabla "Ventas por combo", con las mismas cifras que el almacén de datos.
-
-### 4. Protección del código en el navegador
-- El servidor entrega los `.js` y `.css` de `public/` minificados (esbuild), sin comentarios ni mapas de código (`src/middleware/minificar.js`). `npm run test:proteccion` lo comprueba.
-- Aun así, lo que llega al navegador siempre se puede ver con F12: la protección real está en el servidor (sesiones, permisos por rol, validaciones, cálculos) y en mantener el repositorio privado.
-
-### Pruebas
-`npm run test:decisiones`, `npm run test:warehouse`, `npm run test:weka`, `npm run test:proteccion`, `npm run test:ui` y las anteriores. La prueba de la pantalla Vue en un navegador real es `npm run test:vue` (necesita `npm i --no-save playwright && npx playwright install chromium`).
-
 
 ---
 
@@ -302,4 +248,142 @@ Es ComboWeb App más la pestaña **Toma de decisiones** del administrador, con d
 - Pruebas nuevas: `npm run test:sprint10`.
 - **Correo por Brevo:** nuevo `MAIL_PROVIDER=brevo` (API por HTTPS), que funciona en Render gratis. Variables: `BREVO_API_KEY` y `MAIL_FROM`.
 
-- **Margen del warehouse más realista:** el costo de cada producto ahora suma los ingredientes más 30 % del precio de lista por costos indirectos (mano de obra, gas, empaque). Después los costos de insumos de la demostración se ajustaron para un margen cercano a 58 %.
+---
+
+## Novedades (combos, sin cajas y ventas por periodo)
+
+- **Combos en lugar de cajas:** el cliente elige primero el tipo de combo: **Combo Mini** (1 galleta + 1 café americano), **Combo Clásico** (1 cupcake + 1 brownie + 1 café latte), **Combo Grande** (2 cupcakes + 2 brownies + 2 galletas + 2 cafés latte), **Combo Pareja** (1 café latte + 1 té chai + 1 cupcake + 1 brownie) o **Combo personalizado** (cualquier producto y cantidad). Los combos prearmados se piden por cantidad de combos y su precio es la suma de sus productos. Ya no están fijos en el código: el administrador los administra desde **Catálogo y precios → Combos** (ver abajo); los cuatro de ejemplo se cargan una sola vez.
+- **El servidor valida el combo:** si se pide un combo prearmado con productos o cantidades que no le corresponden, el pedido se rechaza (`combo_invalido`). Sin indicar combo se toma como personalizado.
+- **Sin tamaño de caja:** ya no se pide ni se cobra presentación y no se descuentan cajas del inventario. Los pedidos anteriores conservan su dato.
+- **Combo guardado en el pedido:** aparece en el comprobante, en Mis pedidos, en la ficha de cocina y en Reportes (tabla "Ventas por combo").
+- **Dashboard con ventas por periodo:** menú con Día (hoy), Semana, Mes, Año, Histórico total, Últimos 30 días y Elegir fechas (dos calendarios desde / hasta). Muestra ventas, pedidos, ticket promedio, utilidad, margen y detalle. API: `GET /api/reportes/ventas-periodo?periodo=hoy|semana|mes|anio|total|ultimos30|rango` (con `desde` y `hasta` para `rango`; solo administrador).
+- Pruebas nuevas: `npm run test:combos`.
+
+## Administrar combos (crear, editar, deshabilitar y eliminar)
+
+En **Catálogo y precios → Combos** (solo administrador):
+
+- **+ Nuevo combo:** nombre (3 a 40 caracteres, único), descripción opcional y de 1 a 10 productos con su cantidad (1 a 50). El precio es la suma de sus productos.
+- **Editar:** cambia nombre, descripción, productos y cantidades. Los pedidos ya hechos conservan el nombre y la receta con la que se compraron.
+- **Deshabilitar / Habilitar:** un combo deshabilitado (o con algún producto inactivo) no se ofrece al cliente y el servidor rechaza pedirlo.
+- **Eliminar:** pide confirmación. El historial no se pierde: Reportes lo muestra como “(eliminado)”.
+- El **Combo personalizado** es fijo (no se edita ni se elimina). Un producto que está dentro de un combo no puede eliminarse hasta quitarlo del combo.
+- Los combos de ejemplo se cargan **una sola vez** (marca en la tabla `ajustes`): si el administrador borra uno, no reaparece al reiniciar.
+
+| Ruta | Quién | Para qué |
+|---|---|---|
+| GET `/api/admin/combos` | Administrador | Lista todos (también deshabilitados) con contenido, precio y estado |
+| POST `/api/admin/combos` | Administrador | Crea un combo |
+| PUT `/api/admin/combos/:id` | Administrador | Edita nombre, descripción y productos |
+| PATCH `/api/admin/combos/:id/activo` | Administrador | Habilita o deshabilita |
+| DELETE `/api/admin/combos/:id` | Administrador | Elimina |
+
+Pruebas: `npm run test:combos-admin`.
+
+## Pasarela de pago simulada con tarjeta
+
+La pantalla de pago (`/pago-simulado.html`) pide **nombre del titular, número de tarjeta, vencimiento y CVV**, valida los datos como una pasarela real (número con 13 a 19 dígitos y verificación Luhn, fecha MM/AA no vencida, CVV de 3 dígitos o 4 en American Express) y avisa claramente que es una simulación: **no se cobra nada**.
+
+| Tarjeta de prueba | Resultado |
+|---|---|
+| 4242 4242 4242 4242 | Pago aprobado (Visa) |
+| 5555 5555 5555 4444 | Pago aprobado (Mastercard) |
+| 4000 0000 0000 0002 | Rechazada por el banco (se puede reintentar) |
+| 4000 0000 0000 9995 | Fondos insuficientes (se puede reintentar) |
+
+Usa cualquier nombre, un vencimiento futuro (p. ej. 12/30) y un CVV de 3 dígitos. **El número completo y el CVV nunca se guardan**: del pago solo queda la marca y los últimos 4 dígitos (p. ej. “Visa •••• 4242”). En producción real esta pantalla se sustituye por Stripe (`PAYMENT_PROVIDER=stripe`).
+
+## Pedidos para el mismo día
+
+Ya se puede pedir para hoy. Para evitar horarios imposibles, en los pedidos de hoy solo se ofrecen las horas que falten **al menos 1 hora** (tiempo de preparación; los horarios anteriores aparecen deshabilitados). Se ajusta en `.env` / Render con `MIN_HOURS_AHEAD` (horas) y `MIN_DAYS_AHEAD` (0 = permitir hoy, 1 = exigir mínimo un día). Pruebas: `npm run test:mismo-dia`.
+
+## Ficha de cocina por producto
+
+Al tocar un pedido en el tablero, la ficha muestra **Ingredientes por producto** (p. ej. “2 × Galleta” con su receta, “1 × Brownie” con la suya), y un desplegable con el **total de ingredientes del pedido**.
+
+
+## Cambios de la versión 2.0 (observaciones del maestro)
+
+**Periodo único en reportes y dashboard.** Todos los reportes (Ventas, Pedidos por estatus) y el Dashboard usan el mismo menú: *Día (hoy), Semana, Mes, Año, Últimos 30 días, Histórico total y Elegir fechas*. El calendario (Desde/Hasta) solo aparece al elegir «Elegir fechas…» y se aplica con el botón *Aplicar*. Existencias es una foto del inventario y no usa periodo. En la API: `?periodo=hoy|semana|mes|anio|ultimos30|total|rango` (con `desde` y `hasta` si es `rango`).
+
+**Anticipación de 1 hora.** Para pedidos del mismo día se exige 1 hora (`MIN_HOURS_AHEAD=1`).
+
+**Caja de un solo tamaño.** Ya no hay caja chica/mediana/grande: existe un único insumo **Caja** (en inventario y proveedores). Al actualizar, las existencias de las tres cajas se suman automáticamente en «Caja» y las anteriores quedan archivadas (el historial se conserva).
+
+**Cotización y gastos.** Al pedir a un proveedor cada renglón lleva su precio unitario (se sugiere el último costo del insumo y se puede cambiar) y el total se calcula en pantalla. El pedido enviado cuenta como **gasto del día** (Dashboard y Reportes de ventas, que ahora muestran utilidad bruta − gastos de compras). Un pedido cancelado deja de contar.
+
+**Almacén solicita, el administrador aprueba.** Almacén puede hacer *solicitudes de reabastecimiento*; quedan «Por aprobar», no mandan correo, no suman stock y no son gasto. Solo el administrador puede **aprobar** (se envía el correo, suma stock y cuenta como gasto), **rechazar** (con motivo), marcar como recibido o cancelar. El administrador sigue pudiendo comprar directo.
+
+**Ticket de compra.** En el tablero de pedidos (cocina y administración), la ficha de cada pedido tiene el botón «Imprimir ticket de compra» (folio, cliente, partidas, total y pago con solo los últimos 4 dígitos de la tarjeta).
+
+**Aviso de privacidad.** Página `public/privacidad.html`. Al crear cuenta hay que marcar «Acepto el Aviso de privacidad» (el servidor lo exige); los clientes que ya tenían cuenta ven una ventana para aceptarlo antes de comprar. Se guarda la versión aceptada y la fecha (`usuarios.privacidad_version`, `privacidad_aceptada_en`). Si cambias el texto, sube `VERSION` en `src/services/privacidad.js` y todos lo aceptarán de nuevo. Pruebas: `npm run test:sprint11`.
+
+### Revisión de cifrado y protección de datos
+
+| Dato | Cómo se protege |
+|---|---|
+| Contraseñas | Hash **bcrypt** (costo 12), irreversible; nunca se guardan ni se devuelven en texto |
+| Enlaces para recuperar contraseña | Solo se guarda su hash SHA-256; caducan y son de un solo uso |
+| Sesiones | JWT firmado con `JWT_SECRET`, caduca a las 8 h y se invalida al cambiar contraseña |
+| Tarjeta de pago | El número y el CVV **no se guardan**: solo marca y últimos 4 dígitos |
+| Datos personales (nombre, correo, teléfono, dirección) | Se guardan como texto en PostgreSQL; protegidos por el cifrado en reposo del proveedor de base de datos (Neon) y por el acceso por rol |
+| Conexión | HTTPS hacia el navegador; SSL hacia la base de datos |
+
+Mejoras posibles (no incluidas): cifrar a nivel de campo nombre/teléfono/dirección con una llave propia, y activar la verificación del certificado SSL de la base de datos.
+
+
+## Cambios de la versión 2.1
+
+- **Reportes de ventas:** se quitó el selector «Agrupar por»; la tabla se agrupa sola (por día, semana o mes) según qué tan largo sea el periodo.
+- **Costo unitario por proveedor:** al agregar o editar un proveedor, cada insumo que surte lleva su costo unitario (se sugiere el del inventario y es obligatorio). La cotización de pedidos y solicitudes toma ese costo; si el proveedor no surte ese insumo usa el costo del inventario, y en cada renglón se puede ajustar.
+- **Mi cuenta (derechos ARCO, punto 6 del aviso):** *Acceso* (ver tus datos y la versión del aviso aceptada), *Rectificación* (cambiar nombre, correo —pide contraseña— y contraseña), *Cancelación/Oposición* (eliminar la cuenta: se anonimiza a la persona, se borran tarjetas, avisos, direcciones y dedicatorias, y se conserva solo el registro de ventas; no se puede con pedidos sin entregar) y **Mis tarjetas** (guardar o eliminar; se guarda solo marca, últimos 4, titular y vencimiento, nunca el número completo ni el CVV). Al pagar se puede usar una tarjeta guardada (solo se pide el CVV) o guardar la nueva.
+- **Aviso de privacidad** versión 2026-11.2: ya no menciona el teléfono del cliente (el registro tampoco lo guarda) y el punto 6 explica cómo ejercer cada derecho en «Mi cuenta». Como cambió, quienes ya aceptaron la versión anterior lo aceptan de nuevo.
+
+---
+
+## ComboWeb Decisiones (proyecto de comboweb-decisiones)
+
+Es ComboWeb App más la pestaña **Toma de decisiones** del administrador, con dos partes:
+
+### 1. Pantalla en Vue.js (solo la parte gráfica)
+- El código fuente está en `vue-decisiones/` (Vue 3 + Vite, sin otras librerías de interfaz ni de gráficas). Es una capa **delgada**: solo dibuja la pantalla y pide todo al servidor.
+- **Todo lo importante vive en el servidor Node:** los seis criterios de decisión (`src/services/decisiones.js`), las cifras de "Situación actual" por periodo (`GET /api/decisiones/situacion`), el almacén de datos, la generación de los ARFF y el análisis con Weka. Quien lea el código del navegador solo ve la interfaz, no los algoritmos ni los datos.
+- Ya viene **compilado** en `public/decisiones-vue/`; el servidor lo entrega tal cual (plantillas precompiladas, sin `eval`, compatible con la política de seguridad CSP de helmet).
+- La pestaña del sistema (`public/decisiones.js`) la muestra dentro de un marco de la misma página y reutiliza la sesión del administrador.
+- Si cambias algo del código de Vue, vuelve a compilar:  `npm run vue:compilar`  (requiere internet la primera vez; deja el resultado en `public/decisiones-vue/`).
+- Nota: un framework no oculta el código (el navegador siempre recibe la pantalla). Lo que protege el sistema es lo que está en el servidor: sesiones, permisos por rol, validaciones y cálculos.
+- **Periodo de análisis (un solo menú para toda la pantalla):** últimos 30 días, trimestral (90), semestral (180) y anual (365). El servidor acepta solo esos cuatro valores (`src/services/periodo.js`). El periodo elegido se aplica a la **Situación actual**, a las **matrices de decisión**, al **Almacén de datos** y a **Weka** (archivos ARFF y análisis), así que cada periodo produce análisis distintos.
+- **Dashboard:** es el de ComboWeb App (ventas del día, ganancias, gastos de compras, periodo común, etc.); la pantalla de decisiones lo enlaza desde «Situación actual».
+
+### Weka con Java (integrado)
+- El servidor Node genera el ARFF y lanza un programa Java (`java/src/AnalisisWeka.java`) que usa la **librería de Weka**: ZeroR (línea base), J48 y Naive Bayes para clases nominales; ZeroR, Regresión lineal y REPTree para la clase numérica, con validación cruzada de 10 particiones. Los resultados aparecen en la pestaña **Weka** con el botón «Analizar con Weka»: hallazgos en palabras, gráficas (por combo, por día, por proveedor y comparación de algoritmos) y una explicación de qué hace Weka, qué significa cada número (aciertos, kappa, error típico, correlación) y cómo ayuda a decidir. Los archivos descargados llevan el periodo en el nombre (`combo_temporada_trimestral.arff`).
+- En `proveedor` se excluye `dias_entrega` del análisis (define directamente la clase `puntual`; incluirla daría 100 % engañoso).
+- Si el servidor no tiene Java o la librería, el botón no aparece y la descarga de ARFF sigue funcionando.
+- **En la nube (Render)** hace falta la imagen Docker del `Dockerfile` (Node 22 + Java 17 + Weka 3.8.6). Una sola JVM a la vez, con `-Xmx192m` (`WEKA_XMX`). API (solo administrador): `GET /api/warehouse/weka-java/estado` y `POST /api/warehouse/weka-java/:id`.
+- **En tu computadora:** instala Java 17 o superior y coloca `weka.jar` (y `mtj.jar`, `core.jar`, `arpack_combined.jar`) en `java/lib/`; compila con `javac -cp "java/lib/*" -d java/clases java/src/AnalisisWeka.java`. (Weka se distribuye con licencia GPL.)
+
+### 2. Toma de decisiones
+- 3 casos (combo de temporada, producción diaria, proveedor) con matriz de pagos editable. Los números **se calculan con las ventas y compras reales del periodo elegido** (`src/services/decisiones-datos.js`); si no hay datos suficientes se muestran los de ejemplo y la pantalla lo avisa.
+- Los combos son los de ComboWeb App: Combo Mini, Combo Clásico, Combo Grande, Combo Pareja y Combo personalizado (se editan en Catálogo y precios → Combos).
+- 6 criterios: Maximin, Maximax, Laplace, Hurwicz (α), Savage y VME, más el consenso entre ellos.
+- "Guardar como mis datos" guarda la matriz editada; "Volver a los datos de ejemplo" la restaura.
+- Las decisiones se registran con la matriz, lo que decía cada criterio y el periodo analizado.
+- API (solo administrador): `/api/decisiones/*` (`/casos?periodo=` y `/situacion?periodo=`).
+
+### 3. Data warehouse (esquema de estrella en PostgreSQL, schema `dw`)
+- Hechos: `dw.fact_ventas` (una fila por pedido entregado). Dimensiones: `dw.dim_fecha` y `dw.dim_combo` (los combos de la app, leídos de la base de datos).
+- ETL: extrae de `pedidos`, `pedido_items` y `movimientos_inventario`, clasifica cada pedido por su combo y carga. Se puede repetir sin duplicar y se vuelve a sincronizar solo si deja de coincidir con el sistema.
+- Las ventas de demostración (12 meses, con temporadas) se registran como **pedidos reales entregados** de un cliente inactivo (`ventas.demo@encombo.test`), por eso Dashboard, Reportes y Toma de decisiones muestran los mismos números. Se cargan solas al preparar la nube; `VENTAS_DEMO=false` las desactiva. Comandos: `npm run ventas-demo` y `npm run ventas-demo:quitar`.
+- Panel con indicadores del periodo, ventas por combo, conciliación con Reportes y "Exportar para Power BI" (3 CSV).
+- API (solo administrador): `/api/warehouse/*` (`/resumen?periodo=`, `/weka?periodo=`, `/weka-java/:id?periodo=`).
+
+### 4. Protección del código en el navegador
+- El servidor entrega los `.js` y `.css` de `public/` minificados (esbuild), sin comentarios ni mapas de código (`src/middleware/minificar.js`). `npm run test:proteccion` lo comprueba.
+- Aun así, lo que llega al navegador siempre se puede ver con F12: la protección real está en el servidor (sesiones, permisos por rol, validaciones, cálculos) y en mantener el repositorio privado.
+
+### Pruebas
+`npm run test:decisiones`, `npm run test:warehouse`, `npm run test:weka`, `npm run test:proteccion`, `npm run test:ui` y las anteriores. La prueba de la pantalla Vue en un navegador real es `npm run test:vue` (necesita `npm i --no-save playwright && npx playwright install chromium`).
+
+
+---
+

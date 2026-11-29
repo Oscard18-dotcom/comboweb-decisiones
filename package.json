@@ -25,11 +25,15 @@
     "start:nube": "node scripts/preparar-nube.js && node src/server.js",
     "test:sprint8": "node scripts/test-sprint8.js",
     "test:sprint9": "node scripts/test-sprint9.js",
+    "test:sprint10": "node scripts/test-sprint10.js",
+    "test:combos": "node scripts/test-combos.js",
+    "test:combos-admin": "node scripts/test-combos-admin.js",
+    "test:mismo-dia": "node scripts/test-mismo-dia.js",
+    "test:sprint11": "node scripts/test-sprint11.js",
     "test:decisiones": "node scripts/test-decisiones.js",
     "test:warehouse": "node scripts/test-warehouse.js",
     "test:vue": "node scripts/test-vue.js",
     "vue:compilar": "cd vue-decisiones && npm install && npx vite build",
-    "test:sprint10": "node scripts/test-sprint10.js",
     "ventas-demo": "node scripts/ventas-demo.js",
     "ventas-demo:quitar": "node scripts/ventas-demo.js --quitar",
     "test:proteccion": "node scripts/test-proteccion.js",
@@ -38,14 +42,14 @@
   "dependencies": {
     "bcryptjs": "^2.4.3",
     "dotenv": "^16.4.5",
-    "esbuild": "0.25.10",
     "express": "^4.19.2",
     "express-rate-limit": "^7.2.0",
     "helmet": "^7.1.0",
     "jsonwebtoken": "^9.0.2",
     "nodemailer": "^10.1.0",
     "pg": "^8.11.3",
-    "stripe": "^23.0.0"
+    "stripe": "^23.0.0",
+    "esbuild": "0.25.10"
   },
   "devDependencies": {
     "jsdom": "^30.1.2",

@@ -1,0 +1,10 @@
+node_modules
+vue-decisiones/node_modules
+.env
+.env.*
+!.env.example
+respaldos
+java/lib
+java/clases
+.git
+*.zip
