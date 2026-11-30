@@ -39,6 +39,13 @@ router.get('/sugerencias', manejar(async (req, res) => {
 
 router.get('/', manejar(async (req, res) => {
   const estado = ['solicitado', 'rechazado', 'enviado', 'recibido', 'cancelado'].includes(req.query.estado) ? req.query.estado : null;
+  if (req.query.pagina !== undefined || req.query.periodo !== undefined) {
+    const periodo = req.query.periodo === undefined ? 'todos' : String(req.query.periodo);
+    if (!Object.prototype.hasOwnProperty.call(compras.PERIODOS_LISTA, periodo)) return res.status(400).json({ error: 'Elige mes, trimestre, semestre o todos.' });
+    const pg = req.query.pagina === undefined ? '1' : String(req.query.pagina);
+    if (!/^\d{1,6}$/.test(pg) || Number(pg) < 1) return res.status(400).json({ error: 'La página debe ser un número de 1 en adelante.' });
+    return res.json(await compras.listaPaginada(estado, periodo, Number(pg)));
+  }
   res.json({ pedidos: await compras.lista(estado) });
 }));
 
