@@ -53,6 +53,20 @@ async function lista(estado) {
   return out;
 }
 
+// Lista paginada (de 30 en 30) con filtro por periodo: mes = 30 días, trimestre = 90, semestre = 180, todos.
+const POR_PAGINA = 30;
+const PERIODOS_LISTA = { mes: 30, trimestre: 90, semestre: 180, todos: null };
+async function listaPaginada(estado, periodo, pagina) {
+  const dias = PERIODOS_LISTA[periodo];
+  const donde = `($1::text IS NULL OR pp.estado=$1) AND ($2::int IS NULL OR (pp.creado_en AT TIME ZONE 'America/Mexico_City')::date >= (now() AT TIME ZONE 'America/Mexico_City')::date - $2::int)`;
+  const total = (await db.query(`SELECT count(*)::int AS n FROM pedidos_proveedor pp WHERE ${donde}`, [estado, dias])).rows[0].n;
+  const paginas = Math.max(1, Math.ceil(total / POR_PAGINA)), actual = Math.min(Math.max(1, pagina), paginas);
+  const { rows } = await db.query(`SELECT pp.id FROM pedidos_proveedor pp WHERE ${donde} ORDER BY pp.creado_en DESC, pp.id DESC LIMIT ${POR_PAGINA} OFFSET ${(actual - 1) * POR_PAGINA}`, [estado, dias]);
+  const pedidos = [];
+  for (const r of rows) pedidos.push(await detalle(db, r.id));
+  return { pedidos, pagina: actual, paginas, por_pagina: POR_PAGINA, total, periodo };
+}
+
 function leerItems(b) {
   if (!Array.isArray(b.items) || b.items.length < 1) throw err(400, 'Agrega al menos un insumo al pedido.');
   if (b.items.length > 30) throw err(400, 'Un pedido puede llevar máximo 30 insumos.');
@@ -202,4 +216,4 @@ async function rechazar(id, user, motivo) {
   } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; } finally { c.release(); }
 }
 
-module.exports = { crear, cotizar, aprobar, rechazar, recibir, cancelar, lista, detalle, folioPP, err };
+module.exports = { listaPaginada, PERIODOS_LISTA, crear, cotizar, aprobar, rechazar, recibir, cancelar, lista, detalle, folioPP, err };
