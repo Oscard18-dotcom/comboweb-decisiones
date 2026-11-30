@@ -31,15 +31,24 @@
 
     /* ===================== PEDIDOS ENVIADOS ===================== */
     async function pedidos() {
-      let filtro = '', lista = [];
+      let filtro = '', lista = [], pagina = 1, periodoLista = 'todos', info = { total: 0, paginas: 1 };
       const detalle = e('div'), tabla = e('div'), msg = e('div');
-      const sel = e('select', { 'aria-label': 'Filtrar por estado', onchange: () => { filtro = sel.value; cargar(); } },
+      const sel = e('select', { 'aria-label': 'Filtrar por estado', onchange: () => { filtro = sel.value; pagina = 1; cargar(); } },
         e('option', { value: '' }, 'Todos'), e('option', { value: 'solicitado' }, 'Solicitudes por aprobar'), e('option', { value: 'rechazado' }, 'Rechazadas'), e('option', { value: 'enviado' }, 'Enviados (por recibir)'), e('option', { value: 'recibido' }, 'Recibidos'), e('option', { value: 'cancelado' }, 'Cancelados'));
+      const selPer = e('select', { 'aria-label': 'Filtrar por periodo', 'data-periodo-pedidos': '1', onchange: () => { periodoLista = selPer.value; pagina = 1; cargar(); } },
+        e('option', { value: 'todos' }, 'Todos'), e('option', { value: 'mes' }, 'Último mes (30 días)'), e('option', { value: 'trimestre' }, 'Último trimestre (90 días)'), e('option', { value: 'semestre' }, 'Último semestre (180 días)'));
+      const anterior = e('button', { class: 'mini', type: 'button', 'data-pagina': 'anterior', onclick: () => { if (pagina > 1) { pagina--; cargar(); } } }, '← Anterior');
+      const siguiente = e('button', { class: 'mini', type: 'button', 'data-pagina': 'siguiente', onclick: () => { if (pagina < info.paginas) { pagina++; cargar(); } } }, 'Siguiente →');
+      const pie = e('span', { class: 'mu', 'data-pie-paginas': '1' });
+      const paginador = e('div', { class: 'row filtros' }, anterior, siguiente, pie);
       const chipEstado = (p) => chipC({ solicitado: 'Por aprobar', rechazado: 'Rechazada', enviado: 'Enviado', recibido: 'Recibido', cancelado: 'Cancelado' }[p.estado], { solicitado: '#6A6141', rechazado: '#B3261E', enviado: '#3F210E', recibido: '#6A6141', cancelado: '#7D756B' }[p.estado]);
       const chipCorreo = (s) => (!s ? '—' : s === 'enviada' ? chipC('Correo enviado', '#6A6141') : s === 'error' || s === 'fallida' ? chipC('Correo con error', '#B3261E') : chipC('Enviando…', '#3F210E'));
       async function cargar() {
         try {
-          lista = (await api('/pedidos-proveedor' + (filtro ? '?estado=' + filtro : ''))).pedidos;
+          info = await api('/pedidos-proveedor?pagina=' + pagina + '&periodo=' + periodoLista + (filtro ? '&estado=' + filtro : ''));
+          lista = info.pedidos; pagina = info.pagina;
+          anterior.disabled = pagina <= 1; siguiente.disabled = pagina >= info.paginas;
+          pie.textContent = info.total ? `Página ${info.pagina} de ${info.paginas} · ${info.total} pedido(s)` : '';
           tabla.replaceChildren(e('div', { class: 'card tw' }, lista.length ? e('table', {}, e('thead', {}, e('tr', {}, ['Folio', 'Fecha', 'Proveedor', 'Insumos', 'Total', 'Estado', 'Stock', 'Correo', ''].map((x) => e('th', {}, x)))),
             e('tbody', {}, lista.map((p) => e('tr', {}, e('td', {}, e('b', {}, p.folio)), e('td', {}, fecha(p.creado_en)), e('td', {}, p.proveedor),
               e('td', {}, p.items.map((i) => `${i.nombre} ${num(i.cantidad)} ${i.unidad}`).join(', ')), e('td', { class: 'n' }, mx(p.total)), e('td', {}, chipEstado(p)),
@@ -77,7 +86,7 @@
         async () => { await api(`/pedidos-proveedor/${p.id}/recibir`, { method: 'POST' }); await cargar(); detalle.replaceChildren(e('div', { class: 'card' }, ok(`Listo: ${p.folio} recibido.`))); }, () => detalle.replaceChildren()));
       const preguntarCancelar = (p) => detalle.replaceChildren(confirmar(`¿Cancelar ${p.folio}? Se le mandará un correo a ${p.proveedor} avisando que no surta el pedido.`, 'Sí, cancelar pedido',
         async () => { await api(`/pedidos-proveedor/${p.id}/cancelar`, { method: 'POST' }); await cargar(); detalle.replaceChildren(e('div', { class: 'card' }, ok(`${p.folio} cancelado y proveedor avisado.`))); }, () => detalle.replaceChildren()));
-      panel.append(e('div', { class: 'row filtros' }, e('label', { class: 'chk' }, 'Mostrar: ', sel), e('button', { class: 'btn', type: 'button', onclick: () => ir('nuevo') }, '+ Nuevo pedido')), msg, tabla, detalle);
+      panel.append(e('div', { class: 'row filtros' }, e('label', { class: 'chk' }, 'Mostrar: ', sel), e('label', { class: 'chk' }, 'Periodo: ', selPer), e('button', { class: 'btn', type: 'button', onclick: () => ir('nuevo') }, '+ Nuevo pedido')), msg, tabla, paginador, detalle);
       await cargar();
     }
 
