@@ -97,11 +97,11 @@ async function proveedor(p) {
     const diasProm = v.reduce((a, x) => a + Number(x.dias), 0) / v.length, porMes = v.length / meses;
     const perdidaPorPedido = (1 - puntual) * retrasoProm + 0.1 * diasProm;      // días de producción afectados por cada pedido
     return { nombre: nombre.replace(/ \(demostración\)$/, ''), detalle: `${Math.round(puntual * 100)} % puntual · ${diasProm.toFixed(1)} días · ${v.length} pedidos`,
-      pagos: factores.map((f) => -r0(porMes * perdidaPorPedido * f * utilDia)), orden: puntual };
+      pagos: factores.map((f) => r0(utilDia * 30 - porMes * perdidaPorPedido * f * utilDia)), orden: puntual };
   }).sort((a, b) => b.orden - a.orden).slice(0, 6).map(({ orden, ...a }) => a);
   return conBase(ej, {
     calculado: true, periodo: p.clave,
-    pregunta: '¿Con qué proveedor conviene concentrar las compras del mes?', unidad: 'pesos de pérdida mensual por retrasos (negativo = costo)',
+    pregunta: '¿Con qué proveedor conviene concentrar las compras del mes?', unidad: 'pesos de utilidad mensual estimada, descontando lo que cuestan los retrasos',
     origen: `Calculado con los pedidos recibidos del ${p.desde} al ${p.hasta}. Para cada proveedor se mide su puntualidad, el retraso promedio y los días de entrega; cada día de insumos que falta frena una parte de la utilidad diaria ($${utilDia.toFixed(2)}): 10 % si el impacto es bajo, 25 % normal y 50 % alto. Es una estimación: puedes editar cualquier cifra de la matriz.`,
     columna_extra: 'Desempeño', escenarios: ['impacto bajo', 'impacto normal', 'impacto alto'], probabilidades: [0.3, 0.5, 0.2],
     alternativas,

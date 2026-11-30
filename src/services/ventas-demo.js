@@ -140,22 +140,30 @@ async function asegurar(c, hoy) {
 
 // ---------- Proveedores de demostración (para la decisión "proveedor") ----------
 const PROV_DOMINIO = '@proveedor.demo.encombo.test';
+// Los mismos proveedores del caso de ejemplo «¿Con qué proveedor conviene concentrar las compras de harina y azúcar?».
+// Todos surten harina y azúcar; cambian la puntualidad y los días de entrega (por eso la decisión tiene algo que comparar).
 const PROVEEDORES_DEMO = [
-  { nombre: 'La Espiga (demostración)', correo: 'laespiga' + PROV_DOMINIO, insumos: ['Harina', 'Azúcar', 'Mantequilla', 'Cacao'], dias: 2, puntual: 0.92 },
-  { nombre: 'Insumos del Valle (demostración)', correo: 'valle' + PROV_DOMINIO, insumos: ['Café molido', 'Leche', 'Té chai', 'Cacao', 'Mantequilla'], dias: 4, puntual: 0.6 },
-  { nombre: 'Empaques Xalapa (demostración)', correo: 'empaques' + PROV_DOMINIO, insumos: ['Caja', 'Azúcar'], dias: 3, puntual: 0.8 },
+  { nombre: 'Harinas del Golfo', correo: 'golfo' + PROV_DOMINIO, insumos: ['Harina', 'Azúcar', 'Mantequilla'], dias: 2, puntual: 0.9 },
+  { nombre: 'Mayorista de Xalapa', correo: 'mayorista' + PROV_DOMINIO, insumos: ['Harina', 'Azúcar', 'Leche', 'Café molido'], dias: 3, puntual: 0.72 },
+  { nombre: 'Distribuidora La Central', correo: 'central' + PROV_DOMINIO, insumos: ['Harina', 'Azúcar', 'Cacao', 'Té chai'], dias: 4, puntual: 0.4 },
+  { nombre: 'Proveedor local de Coatepec', correo: 'coatepec' + PROV_DOMINIO, insumos: ['Harina', 'Azúcar', 'Café molido', 'Caja'], dias: 2, puntual: 0.97 },
 ];
 async function hayProveedores(q) {
   return (await q.query('SELECT count(*)::int AS n FROM proveedores WHERE correo LIKE $1', ['%' + PROV_DOMINIO])).rows[0].n;
 }
 async function asegurarProveedores(c, hoy) {
-  if (await hayProveedores(c)) return 0;
+  if (await hayProveedores(c)) {
+    // Si quedaron los proveedores de una versión anterior (otros nombres), se reemplazan por los actuales.
+    const actuales = (await c.query('SELECT nombre FROM proveedores WHERE correo LIKE $1 ORDER BY nombre', ['%' + PROV_DOMINIO])).rows.map((x) => x.nombre).join('|');
+    if (actuales === PROVEEDORES_DEMO.map((x) => x.nombre).sort().join('|')) return 0;
+    await quitarProveedores(c);
+  }
   if (!hoy) { const [y, m, d] = require('./pedidos').todayMX().split('-').map(Number); hoy = new Date(Date.UTC(y, m - 1, d)); }
   const insumos = new Map((await c.query('SELECT id,nombre,stock_minimo FROM insumos')).rows.map((x) => [x.nombre, x]));
   const r = rng(20261122), fin = sumaDias(hoy, -8);
   let creados = 0;
   for (const [k, pv] of PROVEEDORES_DEMO.entries()) {
-    const id = (await c.query('INSERT INTO proveedores(nombre,correo,contacto,notas,activo) VALUES($1,$2,$3,$4,true) RETURNING id', [pv.nombre, pv.correo, 'Datos de demostración', 'Proveedor de demostración para practicar con Weka'])).rows[0].id;
+    const id = (await c.query('INSERT INTO proveedores(nombre,correo,contacto,notas,activo) VALUES($1,$2,$3,$4,true) RETURNING id', [pv.nombre, pv.correo, 'Datos de demostración', 'Proveedor de demostración para practicar con la toma de decisiones y Weka'])).rows[0].id;
     const lista = pv.insumos.map((n) => insumos.get(n)).filter(Boolean);
     for (const i of lista) await c.query('INSERT INTO proveedor_insumos(proveedor_id,insumo_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [id, i.id]);
     if (!lista.length) continue;
