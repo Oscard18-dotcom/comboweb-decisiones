@@ -45,12 +45,30 @@ async function detalle(q, id) {
     items: items.map((i) => ({ ...i, cantidad: Number(i.cantidad), precio_unitario: Number(i.precio_unitario), subtotal: r2(Number(i.cantidad) * Number(i.precio_unitario)) })) };
 }
 
+// Mismo resultado que detalle(), pero para varios pedidos con solo 2 consultas (en vez de 2 por pedido).
+async function detalles(q, ids) {
+  if (!ids.length) return [];
+  const { rows } = await q.query(
+    `SELECT pp.id,pp.estado,pp.suma_stock_en,pp.stock_aplicado,pp.nota,pp.fecha_requerida::text AS fecha_requerida,pp.creado_en,pp.recibido_en,
+            pp.proveedor_id,pr.nombre AS proveedor,pr.correo AS proveedor_correo,u.nombre AS usuario,u.rol AS usuario_rol,pp.total,pp.enviado_en,pp.motivo_rechazo,ua.nombre AS aprobado_por,
+            (SELECT n.estado FROM notificaciones n WHERE n.pedido_proveedor_id=pp.id AND n.plantilla='pedido') AS correo_estado
+       FROM pedidos_proveedor pp JOIN proveedores pr ON pr.id=pp.proveedor_id LEFT JOIN usuarios u ON u.id=pp.usuario_id LEFT JOIN usuarios ua ON ua.id=pp.aprobado_por WHERE pp.id = ANY($1::int[])`, [ids]);
+  const its = (await q.query(
+    `SELECT it.pedido_id,i.id AS insumo_id,i.nombre,i.unidad,it.cantidad,it.precio_unitario FROM pedido_proveedor_items it JOIN insumos i ON i.id=it.insumo_id WHERE it.pedido_id = ANY($1::int[]) ORDER BY i.nombre`, [ids])).rows;
+  const por = new Map();
+  for (const i of its) { const a = por.get(i.pedido_id) || []; a.push(i); por.set(i.pedido_id, a); }
+  const porId = new Map(rows.map((r) => [r.id, r]));
+  return ids.filter((id) => porId.has(id)).map((id) => {
+    const r = porId.get(id);
+    return { ...r, total: Number(r.total), folio: folioPP(id),
+      items: (por.get(id) || []).map(({ pedido_id, ...i }) => ({ ...i, cantidad: Number(i.cantidad), precio_unitario: Number(i.precio_unitario), subtotal: r2(Number(i.cantidad) * Number(i.precio_unitario)) })) };
+  });
+}
+
 async function lista(estado) {
   const { rows } = await db.query(
     `SELECT pp.id FROM pedidos_proveedor pp WHERE ($1::text IS NULL OR pp.estado=$1) ORDER BY pp.id DESC LIMIT 100`, [estado]);
-  const out = [];
-  for (const r of rows) out.push(await detalle(db, r.id));
-  return out;
+  return detalles(db, rows.map((r) => r.id));
 }
 
 // Lista paginada (de 30 en 30) con filtro por periodo: mes = 30 días, trimestre = 90, semestre = 180, todos.
@@ -62,8 +80,7 @@ async function listaPaginada(estado, periodo, pagina) {
   const total = (await db.query(`SELECT count(*)::int AS n FROM pedidos_proveedor pp WHERE ${donde}`, [estado, dias])).rows[0].n;
   const paginas = Math.max(1, Math.ceil(total / POR_PAGINA)), actual = Math.min(Math.max(1, pagina), paginas);
   const { rows } = await db.query(`SELECT pp.id FROM pedidos_proveedor pp WHERE ${donde} ORDER BY pp.creado_en DESC, pp.id DESC LIMIT ${POR_PAGINA} OFFSET ${(actual - 1) * POR_PAGINA}`, [estado, dias]);
-  const pedidos = [];
-  for (const r of rows) pedidos.push(await detalle(db, r.id));
+  const pedidos = await detalles(db, rows.map((r) => r.id));
   return { pedidos, pagina: actual, paginas, por_pagina: POR_PAGINA, total, periodo };
 }
 
