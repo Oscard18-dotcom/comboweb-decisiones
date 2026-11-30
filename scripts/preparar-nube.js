@@ -27,6 +27,8 @@ const { isEmail, isPassword } = require('../src/util');
   if (process.env.VENTAS_DEMO !== 'false') {
     const n = await require('../src/services/ventas-demo').asegurarConexion();
     console.log(n ? `✔ Se registraron ${n} ventas de demostración (12 meses) en pedidos, Dashboard y Reportes.` : '✔ Las ventas de demostración ya estaban registradas.');
+    const pv = await require('../src/services/ventas-demo').asegurarProveedoresConexion();
+    console.log(pv ? `✔ Se registraron 3 proveedores de demostración con ${pv} pedidos recibidos (12 meses) para la decisión de proveedor.` : '✔ Los proveedores de demostración ya estaban registrados.');
   }
 
   const hay = (await pool.query("SELECT count(*)::int AS n FROM usuarios WHERE rol='admin' AND activo")).rows[0].n;

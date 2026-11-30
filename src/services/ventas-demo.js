@@ -192,4 +192,10 @@ async function asegurarConexion(hoy) {
   catch (e) { await c.query('ROLLBACK'); throw e; } finally { c.release(); }
 }
 
-module.exports = { CORREO, asegurar, quitar, hay, asegurarProveedores, hayProveedores, ajustarCostos, revertirCostos, asegurarConexion, COSTOS_ACTUALES };
+async function asegurarProveedoresConexion(hoy) {
+  const c = await db.pool.connect();
+  try { await c.query('BEGIN'); const n = await asegurarProveedores(c, hoy); await c.query('COMMIT'); return n; }
+  catch (e) { await c.query('ROLLBACK'); throw e; } finally { c.release(); }
+}
+
+module.exports = { CORREO, asegurar, quitar, hay, asegurarProveedores, asegurarProveedoresConexion, hayProveedores, ajustarCostos, revertirCostos, asegurarConexion, COSTOS_ACTUALES };
