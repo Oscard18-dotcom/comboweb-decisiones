@@ -154,8 +154,8 @@ async function hayProveedores(q) {
 async function asegurarProveedores(c, hoy) {
   if (await hayProveedores(c)) {
     // Si quedaron los proveedores de una versión anterior (otros nombres), se reemplazan por los actuales.
-    const actuales = (await c.query('SELECT nombre FROM proveedores WHERE correo LIKE $1 ORDER BY nombre', ['%' + PROV_DOMINIO])).rows.map((x) => x.nombre).join('|');
-    if (actuales === PROVEEDORES_DEMO.map((x) => x.nombre).sort().join('|')) return 0;
+    const filas = (await c.query('SELECT nombre, notas FROM proveedores WHERE correo LIKE $1 ORDER BY nombre', ['%' + PROV_DOMINIO])).rows;
+    if (filas.map((x) => x.nombre).join('|') === PROVEEDORES_DEMO.map((x) => x.nombre).sort().join('|') && filas.every((x) => /\(v2\)/.test(x.notas || ''))) return 0;
     await quitarProveedores(c);
   }
   if (!hoy) { const [y, m, d] = require('./pedidos').todayMX().split('-').map(Number); hoy = new Date(Date.UTC(y, m - 1, d)); }
@@ -163,11 +163,11 @@ async function asegurarProveedores(c, hoy) {
   const r = rng(20261122), fin = sumaDias(hoy, -8);
   let creados = 0;
   for (const [k, pv] of PROVEEDORES_DEMO.entries()) {
-    const id = (await c.query('INSERT INTO proveedores(nombre,correo,contacto,notas,activo) VALUES($1,$2,$3,$4,true) RETURNING id', [pv.nombre, pv.correo, 'Datos de demostración', 'Proveedor de demostración para practicar con la toma de decisiones y Weka'])).rows[0].id;
+    const id = (await c.query('INSERT INTO proveedores(nombre,correo,contacto,notas,activo) VALUES($1,$2,$3,$4,true) RETURNING id', [pv.nombre, pv.correo, 'Datos de demostración', 'Proveedor de demostración (v2) para practicar con la toma de decisiones y Weka'])).rows[0].id;
     const lista = pv.insumos.map((n) => insumos.get(n)).filter(Boolean);
     for (const i of lista) await c.query('INSERT INTO proveedor_insumos(proveedor_id,insumo_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [id, i.id]);
     if (!lista.length) continue;
-    for (let d = sumaDias(fin, -364 + k * 3); d <= fin; d = sumaDias(d, 14)) {
+    for (let d = sumaDias(fin, -364 + k * 3); d <= fin; d = sumaDias(d, 7)) {
       const bien = r() < pv.puntual;
       const dias = bien ? Math.min(3, Math.max(1, pv.dias - 1 + Math.floor(r() * 3))) : 4 + Math.floor(r() * 3);
       const pid = (await c.query(`INSERT INTO pedidos_proveedor(proveedor_id,estado,suma_stock_en,stock_aplicado,nota,fecha_requerida,creado_en,recibido_en)
